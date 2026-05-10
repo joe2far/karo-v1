@@ -1,0 +1,28 @@
+---
+# AgentLoop — autonomous schedule for the Jira agent.
+#
+# Disabled by default: the cron trigger is commented out so the agent only runs
+# when you `hack/local/karo say` it. Uncomment the schedule once you're happy
+# with the agent's behaviour.
+apiVersion: karo.dev/v1alpha1
+kind: AgentLoop
+metadata:
+  name: jira-triage-loop
+spec:
+  agentSpecRef:
+    name: jira-agent
+  triggers:
+    # Manual-only by default. Replace with the cron block below to run on a
+    # schedule, e.g. every weekday morning to triage the overnight inbox.
+    - type: event
+      source:
+        kind: TaskGraph
+        name: "*"
+        event: TaskFailed
+    # - type: cron
+    #   schedule: "0 9 * * 1-5"        # 9am Mon-Fri
+  dispatcherRef:
+    name: jira-router
+  contextCarryover: true
+  concurrencyPolicy: Forbid
+  maxConcurrent: 1

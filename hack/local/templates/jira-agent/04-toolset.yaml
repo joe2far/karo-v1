@@ -1,0 +1,23 @@
+---
+# ToolSet — declarative inventory of MCP tools the agent is allowed to use.
+# This is mostly advisory in v0.4.0-alpha (the operator does not yet auto-render
+# tool servers into the harness `.mcp.json`); the *actual* wire-up to Jira
+# happens via the `jira-extra-mcp` ConfigMap mounted into the harness pod.
+apiVersion: karo.dev/v1alpha1
+kind: ToolSet
+metadata:
+  name: jira-tools
+spec:
+  tools:
+    - name: jira
+      type: mcp
+      transport: sse
+      endpoint: "http://jira-mcp-server:9000/sse"
+      permissions:
+        - read
+        - write
+      credentialSecret:
+        name: jira-credentials
+        key: API_TOKEN
+  policyRef:
+    name: jira-policy

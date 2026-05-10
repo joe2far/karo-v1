@@ -1,0 +1,79 @@
+---
+# Anthropic Sonnet 4 — used by the Jira agent.
+# Edit the model name to switch between Sonnet/Opus/Haiku, or to a Vertex /
+# Bedrock provider (see docs/karo-spec-v0.4.0-alpha.md for ModelConfig fields).
+apiVersion: karo.dev/v1alpha1
+kind: ModelConfig
+metadata:
+  name: claude-sonnet
+spec:
+  provider: anthropic
+  name: claude-sonnet-4-5
+  apiKeySecret:
+    name: anthropic-api-key
+    key: ANTHROPIC_API_KEY
+  parameters:
+    maxTokens: 8192
+    temperature: 0.3
+---
+# In-memory MemoryStore so the template runs without an external mem0 account.
+# Switch to `type: mem0` once you want persistent cross-session recall.
+apiVersion: karo.dev/v1alpha1
+kind: MemoryStore
+metadata:
+  name: jira-memory
+spec:
+  backend:
+    type: inmemory
+  scope: agent
+  retentionDays: 30
+  maxMemories: 1000
+  categories:
+    - ticket-context
+    - resolution-patterns
+---
+# Modest guardrails for a personal Jira agent.
+apiVersion: karo.dev/v1alpha1
+kind: AgentPolicy
+metadata:
+  name: jira-policy
+spec:
+  targetSelector:
+    matchLabels:
+      team: jira-personal
+  models:
+    allowedProviders:
+      - anthropic
+    deniedModels: []
+    requireMinContextWindow: 100000
+  toolCalls:
+    maxPerMinute: 30
+    maxPerLoop: 200
+    requireSandboxForExecute: false
+  loop:
+    maxIterationsPerRun: 50
+    maxRunDurationMinutes: 30
+    requireHumanApprovalAfterIterations: 0
+  taskGraph:
+    allowMutation: true
+    mutationScope:
+      - addTask
+      - closeTask
+    denyMutation:
+      - deleteTask
+    requireAuditTrail: true
+  audit:
+    enabled: true
+    logLevel: Full
+    logDestination:
+      type: stdout
+    retentionDays: 30
+  dataClassification:
+    allowedLevels:
+      - internal
+      - confidential
+    denyPatterns:
+      - "(?i)password\\s*[:=]"
+      - "(?i)api[_-]?key\\s*[:=]"
+  escalation:
+    onPolicyViolation: Block
