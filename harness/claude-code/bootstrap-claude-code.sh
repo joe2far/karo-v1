@@ -30,6 +30,24 @@ echo "[karo-harness] MCP sidecar is ready (waited ${WAITED}s)."
 echo "[karo-harness] Generating .mcp.json from template..."
 cat /etc/karo/mcp-template.json | envsubst > /workspace/.mcp.json
 
+# --- 2a. Merge per-agent extra MCP servers, if mounted ---
+# Mount a ConfigMap at /etc/karo-mcp/extra-mcp.json (via AgentSpec.agentConfigFiles
+# with mountPath: /etc/karo-mcp) whose contents look like
+#   {"mcpServers": {"jira": {...}, "github": {...}}}.
+# A dedicated mountPath is used so we don't shadow operator-managed mounts
+# under /etc/karo/. We envsubst the file first so $KARO_NAMESPACE etc. resolve.
+if [ -f /etc/karo-mcp/extra-mcp.json ]; then
+  echo "[karo-harness] Merging extra MCP servers from /etc/karo-mcp/extra-mcp.json..."
+  envsubst < /etc/karo-mcp/extra-mcp.json > /tmp/karo-extra-mcp.json
+  node -e '
+    const fs = require("fs");
+    const base = JSON.parse(fs.readFileSync("/workspace/.mcp.json", "utf8"));
+    const extra = JSON.parse(fs.readFileSync("/tmp/karo-extra-mcp.json", "utf8"));
+    base.mcpServers = Object.assign({}, base.mcpServers || {}, extra.mcpServers || {});
+    fs.writeFileSync("/workspace/.mcp.json", JSON.stringify(base, null, 2));
+  '
+fi
+
 # --- 3. Mount CLAUDE.md from agentConfigFiles (if present) ---
 # The AgentInstance controller mounts agentConfigFiles to /workspace/
 # Claude Code reads /workspace/CLAUDE.md automatically.
@@ -65,8 +83,10 @@ while [ "$SHUTDOWN" -eq 0 ]; do
   # Run Claude Code in headless mode with Auto Mode
   # Auto Mode uses an AI classifier to evaluate tool calls for safety
   # --max-turns limits agent iterations to prevent runaway execution
+  # `mcp__*` covers both the agent-runtime sidecar and any extra MCP servers
+  # merged from /etc/karo-mcp/extra-mcp.json (e.g. Jira, GitHub).
   CLAUDE_AUTO_MODE=1 claude -p "$TASK_PROMPT" \
-    --allowedTools "mcp__agent-runtime-mcp__*,Read,Edit,Write,Bash,Search,Glob,Grep" \
+    --allowedTools "mcp__*,Read,Edit,Write,Bash,Search,Glob,Grep" \
     --max-turns "${KARO_MAX_TURNS:-50}" \
     --append-system-prompt "$(cat /workspace/SOUL.md 2>/dev/null || true)" \
     --output-format text || {

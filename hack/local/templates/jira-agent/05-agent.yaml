@@ -1,0 +1,136 @@
+---
+# AgentSpec — Claude Code on Sonnet, with the Jira MCP tools and the
+# system prompt mounted into the workspace.
+apiVersion: karo.dev/v1alpha1
+kind: AgentSpec
+metadata:
+  name: jira-agent
+  labels:
+    team: jira-personal
+    role: orchestrator
+spec:
+  modelConfigRef:
+    name: claude-sonnet
+  systemPrompt:
+    configMapRef:
+      name: jira-agent-prompt
+      key: CLAUDE.md
+  # Capability names must match the TaskGraph task `type` enum
+  # (design|impl|eval|review|infra|approval) — that's what the Dispatcher
+  # routes against. The skillPrompt body is what tailors each type to Jira.
+  capabilities:
+    - name: review
+      skillPrompt:
+        inline: |
+          Triage / review the referenced Jira ticket:
+            1. Pull the ticket and its comments.
+            2. Decide priority + component based on description and stack
+               trace / logs (if any).
+            3. Add a triage comment summarising your reasoning.
+            4. Update fields: priority, components, labels.
+      requiredTools: [jira]
+    - name: infra
+      skillPrompt:
+        inline: |
+          Resolve / close out the referenced Jira ticket:
+            1. Confirm the work is actually done (PR merged, dashboard green,
+               runbook updated).
+            2. Add a resolution comment linking the evidence.
+            3. Transition the ticket to its terminal state (Done / Closed)
+               using a transition that exists in the project's workflow.
+      requiredTools: [jira]
+    - name: design
+      skillPrompt:
+        inline: |
+          Read the ticket and produce a short design comment: problem
+          statement, options considered, chosen approach, follow-ups.
+      requiredTools: [jira]
+    - name: impl
+      skillPrompt:
+        inline: |
+          Action the referenced Jira ticket: pick the most plausible
+          interpretation of the request and apply the required Jira
+          changes (comments, fields, transitions, links).
+      requiredTools: [jira]
+  memoryRef:
+    name: jira-memory
+  toolSetRef:
+    name: jira-tools
+  agentConfigFiles:
+    # Mount the extra-mcp ConfigMap at a dedicated path so we don't shadow the
+    # operator-managed mounts under /etc/karo/. The harness's bootstrap script
+    # detects /etc/karo-mcp/extra-mcp.json and merges it into /workspace/.mcp.json.
+    - name: extra-mcp
+      mountPath: /etc/karo-mcp
+      source:
+        configMapRef:
+          name: jira-extra-mcp
+          key: extra-mcp.json
+  runtime:
+    image: ghcr.io/joe2far/karo-harness-claude-code:local
+    resources:
+      requests: { cpu: "200m", memory: "512Mi" }
+      limits:   { cpu: "2",    memory: "2Gi" }
+  maxContextTokens: 200000
+  onContextExhaustion: checkpoint
+  dispatchable: true
+  scaling:
+    minInstances: 0
+    maxInstances: 1
+    startPolicy: OnDemand
+    cooldownSeconds: 300
+---
+# AgentTeam — needed because the AgentTeam controller is what creates the
+# AgentMailbox for each member (named `<team>-<agentSpec>-mailbox`).
+apiVersion: karo.dev/v1alpha1
+kind: AgentTeam
+metadata:
+  name: jira-personal
+spec:
+  description: "Personal Jira agent — single-member team."
+  agents:
+    - agentSpecRef:
+        name: jira-agent
+      role: orchestrator
+  sharedResources:
+    memoryRef:
+      name: jira-memory
+    toolSetRef:
+      name: jira-tools
+    modelConfigRef:
+      name: claude-sonnet
+  dispatcherRef:
+    name: jira-router
+  policyRef:
+    name: jira-policy
+---
+# Dispatcher — routes any TaskGraph carrying `team: jira-personal` to the
+# jira-agent's mailbox.
+apiVersion: karo.dev/v1alpha1
+kind: Dispatcher
+metadata:
+  name: jira-router
+spec:
+  mode: capability
+  taskGraphSelector:
+    matchLabels:
+      team: jira-personal
+  # All task types route to the single Jira agent.
+  capabilityRoutes:
+    - capability: review
+      agentSpecRef:
+        name: jira-agent
+    - capability: infra
+      agentSpecRef:
+        name: jira-agent
+    - capability: design
+      agentSpecRef:
+        name: jira-agent
+    - capability: impl
+      agentSpecRef:
+        name: jira-agent
+  fallbackAgentSpecRef:
+    name: jira-agent
+  messaging:
+    type: mailbox
+    mailboxPattern: "{team}-{agentSpec}-mailbox"

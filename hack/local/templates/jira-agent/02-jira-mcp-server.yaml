@@ -1,0 +1,92 @@
+---
+# Jira MCP server — deployed as a sidecar-of-the-namespace via Deployment+Service.
+# Uses the community `mcp-atlassian` image (https://github.com/sooperset/mcp-atlassian)
+# in SSE mode on port 9000.
+#
+# Why a Deployment instead of stdio inside the harness?
+#   The claude-code harness image is node:22-slim — it has no Python or `uvx`,
+#   so we run the Python MCP server out-of-process and connect to it over the
+#   pod network. This also means switching MCP server implementations (e.g.
+#   to a self-hosted Atlassian DC) is just a Deployment swap.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jira-mcp-server
+  labels:
+    app: jira-mcp-server
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: jira-mcp-server
+  template:
+    metadata:
+      labels:
+        app: jira-mcp-server
+    spec:
+      containers:
+        - name: mcp
+          image: ghcr.io/sooperset/mcp-atlassian:latest
+          args: ["--transport", "sse", "--port", "9000"]
+          env:
+            - name: JIRA_URL
+              valueFrom:
+                secretKeyRef:
+                  name: jira-credentials
+                  key: URL
+            - name: JIRA_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: jira-credentials
+                  key: EMAIL
+            - name: JIRA_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: jira-credentials
+                  key: API_TOKEN
+            - name: READ_ONLY_MODE
+              value: "false"
+          ports:
+            - containerPort: 9000
+              name: sse
+          readinessProbe:
+            tcpSocket:
+              port: 9000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests: { cpu: "50m", memory: "128Mi" }
+            limits:   { cpu: "500m", memory: "512Mi" }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jira-mcp-server
+spec:
+  selector:
+    app: jira-mcp-server
+  ports:
+    - name: sse
+      port: 9000
+      targetPort: 9000
+---
+# ConfigMap mounted into the Claude Code harness pod at /etc/karo/extra-mcp.json.
+# bootstrap-claude-code.sh detects this file at startup and merges its
+# `mcpServers` entries into /workspace/.mcp.json before launching Claude Code.
+#
+# `${KARO_NAMESPACE}` is substituted by envsubst inside the harness so the URL
+# resolves to whatever namespace this template was applied to.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: jira-extra-mcp
+data:
+  extra-mcp.json: |
+    {
+      "mcpServers": {
+        "jira": {
+          "type": "sse",
+          "url": "http://jira-mcp-server.${KARO_NAMESPACE}.svc.cluster.local:9000/sse"
+        }
+      }
+    }

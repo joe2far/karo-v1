@@ -25,3 +25,9 @@ go.work
 *.swp
 *.swo
 *~
+
+# Private per-user agent specs for the local kind cluster.
+# Each subdirectory under local-agents/ is one Kubernetes namespace's worth of
+# CRDs plus an optional .secrets.env file. See hack/local/up-private.sh.
+local-agents/
+hack/local/secrets.env
