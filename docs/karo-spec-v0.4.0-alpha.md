@@ -5033,21 +5033,169 @@ Nothing in the team chart changes between kind and EKS/GKE. The differences live
 
 Because the resolution path runs at AgentInstance creation time (already covered by `resolveEffectiveBindings`, extended with the binding lookup), the only new admission-time check is "non-optional requires must have binding entries."
 
+### Slinging tasks: `karo sling`
+
+`karo sling` is the manual dispatch command — the equivalent of gascity's `gc sling`, and the everyday way for a human (developer, on-call, support engineer) to drop a task onto a team without writing a `TaskGraph` YAML by hand. The same command works against a local kind cluster and any remote cluster; it uses your current kubeconfig context.
+
+**Common forms:**
+
+```bash
+# Drop a task on a team — Dispatcher picks the right member
+karo sling alpha-team "implement OAuth login"
+
+# Pin to a specific team member
+karo sling alpha-team/coder-agent "rebase feature/oauth onto main"
+
+# Read the body from a file (long task descriptions)
+karo sling alpha-team --type implement -f task.md
+
+# Read from stdin (pipe-friendly)
+git diff main..HEAD | karo sling alpha-team --type review -
+
+# Block until the task closes, with a timeout
+karo sling alpha-team --wait --timeout 10m "draft a release blog post for v1.4"
+
+# Add a follow-up task into an existing TaskGraph (subject to AgentPolicy
+# external-mutation rules — webhook will reject if not permitted)
+karo sling alpha-team --into feature-auth --needs task-3 \
+    "add e2e test for refresh token flow"
+
+# Different cluster, same command — uses kubeconfig context
+karo --context eks-prod sling alpha-team "rotate the staging API key"
+
+# Print what would be applied without doing it
+karo sling alpha-team --dry-run -o yaml "..."
+```
+
+**Targeting:**
+
+- `<team>` — bare team name. Resolved in the current kubectl namespace; errors with a list of matches if ambiguous across namespaces.
+- `<namespace>/<team>` — fully qualified.
+- `<team>/<agent>` — pin to a specific `AgentSpec` member of the team. The CLI validates that the agent is in `AgentTeam.spec.agents[]` before submitting. The generated task carries `assignedAgentSpec: <agent>` so the Dispatcher honours the pin.
+
+**Flags:**
+
+| Flag | Default | Notes |
+|---|---|---|
+| `--type` | `implement` | one of `implement`, `review`, `eval`, `approval` |
+| `--priority` | `P2` | `P0` … `P3` |
+| `-f <path>` / `-` | — | read task body from file or stdin |
+| `--context-file <path>` | — | attach a file as `task.attachments[]` |
+| `--wait` | false | block until the task reaches a terminal state |
+| `--timeout` | `10m` | maximum wait time, only meaningful with `--wait` |
+| `--into <taskgraph>` | — | append to an existing TaskGraph instead of creating one |
+| `--needs <task-id>` | — | dependency for the new task; only with `--into` |
+| `--namespace`, `-n` | current ns | override the team's namespace |
+| `--context` | current | kubeconfig context (kind / EKS / GKE / etc.) |
+| `--dry-run` | false | print the resource that would be created, do nothing |
+| `-o`, `--output` | text | `text`, `yaml`, `json` |
+| `--label k=v` | — | extra labels for the TaskGraph; repeatable |
+
+**What sling actually does:**
+
+1. Resolves the team (and, if pinned, the member agent) via the Kubernetes API using the current kubeconfig.
+2. Builds a `TaskGraph` with a single task:
+   - `metadata.name: sling-<unix-ts>-<5-char-rand>`
+   - `metadata.labels: karo.dev/source=sling, karo.dev/user=$USER`
+   - `metadata.annotations: karo.dev/sling-cli-version=<v>`
+   - `spec.tasks[0].name: main`
+   - `spec.tasks[0].type: <--type>` (default `implement`)
+   - `spec.tasks[0].priority: <--priority>` (default `P2`)
+   - `spec.tasks[0].description: <body>`
+   - `spec.tasks[0].assignedAgentSpec: <agent>` (only when pinned)
+3. `kubectl create`s it in the team's namespace. The `Dispatcher` reconciliation does the rest — it sees the new `Open` task and delivers a `TaskAssigned` message to the matching `AgentMailbox`.
+4. If `--wait` is set, sling watches the TaskGraph status subresource until `status.aggregateStatus` reaches `Closed` or `Failed`, streaming task-phase events to stdout. When the typed control-plane API ships (v1beta1) the watch uses SSE; until then it uses a `kubectl watch` fallback.
+
+**`--into <existing-taskgraph>`:**
+
+Sling does **not** create a new TaskGraph. Instead it submits a task-mutation request against the named TaskGraph, going through the existing `AgentPolicy.taskMutation` gate. For the gate to permit human-initiated sling mutations, the team's policy must include:
+
+```yaml
+apiVersion: karo.dev/v1alpha1
+kind: AgentPolicy
+metadata: {name: alpha-policy, namespace: team-alpha}
+spec:
+  taskMutation:
+    externalSources:
+      - sling                  # permit `karo sling --into` for this team
+    # ... existing agent-mutation rules unchanged
+```
+
+If `externalSources` doesn't include `sling`, the admission webhook rejects the mutation with reason `SlingNotPermitted` and the CLI prints the policy doc link. This keeps sling under the same governance as agent-initiated mutations.
+
+**Output:**
+
+Default, one line plus a follow-up command:
+
+```
+$ karo sling alpha-team "implement OAuth login"
+taskgraph.karo.dev/sling-1715520031-x9k3p created (team alpha-team, agent: dispatcher-routed)
+follow:  karo task watch sling-1715520031-x9k3p
+```
+
+With `--wait`, sling streams the relevant TaskGraph events:
+
+```
+$ karo sling alpha-team --wait "..."
+[sling-1715520031-x9k3p] TaskGraphCreated
+[sling-1715520031-x9k3p task/main] Open → InProgress (agent: coder-agent)
+[sling-1715520031-x9k3p task/main] InProgress → Closed (duration: 3m12s)
+done.
+```
+
+**Local kind, identical command:**
+
+```bash
+karo dev up                                          # bring up kind + sample team
+karo sling sample-team "say hello to the world"
+# → uses the kind binding's provider:stub, returns a canned response in ~250ms
+```
+
+The kind binding wires `models.primary` to a `ModelConfig` with `provider: stub`, so this round-trips through Dispatcher → AgentMailbox → harness → `agent-runtime-mcp` → `karo_complete_task` without any real LLM call. Same command, same code path, same observability — but offline.
+
+**Auth & RBAC:**
+
+`karo sling` is, semantically, `kubectl create taskgraph` with smart defaults. RBAC is standard:
+
+- the user needs `create taskgraphs` in the team's namespace
+- for `--into`, the user additionally needs `update taskgraphs/status` rights (or the operator's external-mutation endpoint, see v1beta1)
+
+Operators typically grant team developers a `karo-sling` `Role` bound to their team's namespace.
+
+**Why sling targets teams, not agents, by default:**
+
+Pinning to a specific agent bypasses the Dispatcher's capability matching, load balancing, and on-demand scaling. The team-level target keeps the routing decision where it belongs — in the Dispatcher — and only escalates to a pin when the human explicitly knows better. This matches Design Principle #7 (Orchestration is deterministic).
+
 ### `karo` CLI command surface (v1alpha1)
 
 The CLI is a thin wrapper over the Kubernetes API and the operator's existing surfaces — nothing it does is impossible with `kubectl`, but the ergonomics matter for adoption.
 
 ```
-karo dev up | down                       # local kind lifecycle
+# Local lifecycle
+karo dev up | down                       # kind cluster + operator + sample team
+
+# Teams & bindings
 karo team list                           # list AgentTeams across namespaces
-karo team status <name>                  # show readiness + binding satisfaction
+karo team status <name>                  # readiness + binding satisfaction
 karo team scaffold <name>                # generate a starter team chart
 karo binding generate <team>             # generate a TeamBinding skeleton
                                           # from the team's spec.requires
-karo task submit <team> "<description>"  # creates an ad-hoc TaskGraph
+
+# Manual dispatch (the everyday command)
+karo sling <team> "<task>"               # send a task to a team's mailbox
+karo sling <team>/<agent> "<task>"       # pin to a specific team member
+karo sling <team> --into <tg> "<task>"   # append to an existing TaskGraph
+karo sling <team> --wait "<task>"        # block until terminal
+
+# Task & mailbox inspection
+karo task list [--team <name>]           # list TaskGraphs
 karo task watch <name>                   # tail status of a TaskGraph
+karo task submit <team> "<task>"         # canonical alias for `karo sling`
 karo mailbox tail <agent>                # tail AgentMailbox messages
-karo events tail [--team <name>]         # SSE tail of operator events
+
+# Observability
+karo events tail [--team <name>]         # SSE tail of operator events (v1beta1
+                                          # API; falls back to kubectl watch)
 karo logs <agent-instance>               # alias for kubectl logs +
                                           # agent-runtime-mcp sidecar merge
 ```
@@ -5853,7 +6001,7 @@ func validateNoCycles(tasks []karov1alpha1.Task) error {
 - Validating webhooks for all critical resources (including `RequireUnbound` rejection for AgentInstance when team requires are unsatisfied)
 - Prometheus metrics via controller-runtime
 - Sample manifests for all CRDs including provider-specific ModelConfig examples
-- **`karo` CLI** (`karo dev up/down`, `karo team scaffold`, `karo binding generate`, `karo task submit/watch`, `karo mailbox tail`, `karo events tail`) — local kind parity with one-command bring-up, identical commands against remote clusters
+- **`karo` CLI** (`karo dev up/down`, `karo sling`, `karo team scaffold`, `karo binding generate`, `karo task watch`, `karo mailbox tail`, `karo events tail`) — local kind parity with one-command bring-up, identical commands against remote clusters. `karo sling <team> "<task>"` is the everyday manual-dispatch command (§11).
 - **Sample team chart + sample bindings** (`charts/sample-team`, `bindings/kind`, `bindings/eks`, `bindings/gke`) demonstrating the shareable / private split end-to-end
 
 ### v1beta1
