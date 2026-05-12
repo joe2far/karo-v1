@@ -15,10 +15,11 @@
 8. [Observability](#observability)
 9. [Agent Runtime Contract](#agent-runtime-contract)
 10. [Reference Agent Harnesses](#reference-agent-harnesses)
-11. [Installation](#installation)
-12. [Project Structure](#project-structure)
-13. [Implementation Guide for Claude Code](#implementation-guide-for-claude-code)
-14. [Roadmap](#roadmap)
+11. [Sharing & Local Development Model](#sharing--local-development-model)
+12. [Installation](#installation)
+13. [Project Structure](#project-structure)
+14. [Implementation Guide for Claude Code](#implementation-guide-for-claude-code)
+15. [Roadmap](#roadmap)
 
 ---
 
@@ -26,7 +27,7 @@
 
 **KARO** (Kubernetes Agent Runtime Orchestrator) is a Kubernetes-native operator that provides first-class primitives for deploying, orchestrating, and governing AI agents at scale. KARO treats agents as schedulable, observable, and governable Kubernetes workloads — not as scripts or ephemeral processes.
 
-KARO introduces fourteen Custom Resource Definitions (CRDs) that model every layer of an agent system: model configuration, identity, team grouping, memory, tooling, sandboxing, scheduling, task orchestration, dispatch, messaging, evaluation, policy, and human communication channels. Together they form a complete declarative API surface for multi-agent systems on Kubernetes. Request-level gateway concerns (rate limits, budgets, provider failover, unified observability) are delegated to [agentgateway.dev](https://github.com/agentgateway/agentgateway) — KARO translates `ModelConfig` / `ToolSet` resources into native `AgentgatewayBackend` + Gateway API `HTTPRoute` objects rather than modelling the gateway with its own CRD. See Section 15 for the integration contract.
+KARO introduces fifteen Custom Resource Definitions (CRDs) that model every layer of an agent system: model configuration, identity, team grouping, memory, tooling, sandboxing, scheduling, task orchestration, dispatch, messaging, evaluation, policy, human communication channels, and per-environment binding overlays. Together they form a complete declarative API surface for multi-agent systems on Kubernetes. Request-level gateway concerns (rate limits, budgets, provider failover, unified observability) are delegated to [agentgateway.dev](https://github.com/agentgateway/agentgateway) — KARO translates `ModelConfig` / `ToolSet` resources into native `AgentgatewayBackend` + Gateway API `HTTPRoute` objects rather than modelling the gateway with its own CRD. See Section 16 for the integration contract.
 
 **API Group:** `karo.dev`
 **Initial Version:** `v1alpha1`
@@ -86,7 +87,7 @@ The Gastown concept of a **Convoy** (a named collection of tasks forming a unit 
 #### agentic-layer/agent-runtime-operator
 Provides `Agent`, `AgentGateway`, and `AgentGatewayClass` CRDs focused on MCP gateway routing and observability wiring.
 
-**Gap:** No memory, loop, task graph, sandbox, or dispatch primitives. KARO covers those layers and — rather than defining its own gateway CRDs — delegates request-level proxying to [agentgateway.dev](https://github.com/agentgateway/agentgateway) via Gateway API. KARO translates `ModelConfig` / `ToolSet` resources into native `AgentgatewayBackend` + `HTTPRoute` objects attached to the user's Gateway (Section 15).
+**Gap:** No memory, loop, task graph, sandbox, or dispatch primitives. KARO covers those layers and — rather than defining its own gateway CRDs — delegates request-level proxying to [agentgateway.dev](https://github.com/agentgateway/agentgateway) via Gateway API. KARO translates `ModelConfig` / `ToolSet` resources into native `AgentgatewayBackend` + `HTTPRoute` objects attached to the user's Gateway (Section 16).
 
 ### KARO's Differentiation
 
@@ -107,6 +108,9 @@ Provides `Agent`, `AgentGateway`, and `AgentGatewayClass` CRDs focused on MCP ga
 | Policy / governance | ❌ | ❌ | partial | ❌ | ✅ |
 | Request-level gateway (LLM/MCP/A2A) | ❌ | ❌ | partial | ❌ | ✅ (agentgateway.dev, delegated) |
 | Multi-tenant / RBAC | ✅ | ❌ | ❌ | ❌ | ✅ |
+| Shareable team artifact / private binding | ❌ | ❌ | ❌ | ✅ pack/city | ✅ TeamBinding |
+| Local dev parity (one-command bring-up) | ❌ | ❌ | ❌ | ✅ `gc init` | ✅ `karo dev up` |
+| Stub / offline model provider | ❌ | ❌ | ❌ | ❌ | ✅ `provider: stub` |
 
 ---
 
@@ -125,6 +129,7 @@ Provides `Agent`, `AgentGateway`, and `AgentGatewayClass` CRDs focused on MCP ga
 11. **Composable with LangGraph.** LangGraph (and equivalent frameworks) run *inside* an `AgentInstance`. KARO is the orchestration layer above — it does not replace agent reasoning frameworks.
 12. **TaskGraph is the durable source of truth — not agent-to-agent communication.** The Agent2Agent (A2A) protocol enables peer agents to discover and communicate with each other over HTTP. KARO deliberately does not use A2A for task handoff in v1alpha1. Task state lives in etcd via `TaskGraph`. If an agent pod crashes mid-task, the task is retried from the last known state by the controller. A2A communication is ephemeral and session-scoped — it cannot provide the durability, DAG enforcement, retry semantics, or audit trail that `TaskGraph` provides. A2A may be introduced in a future release as an optional intra-execution peer dialogue layer (e.g. a coder agent asking a reviewer a clarifying question mid-task), but it will never replace `TaskGraph` as the task tracking plane.
 13. **CNCF-compatible.** Apache 2.0 license, Go, controller-runtime, operator-sdk, Helm, Kustomize, OLM-ready.
+14. **Shareable team setup, private binding.** A team's setup is a checkable, publishable artifact that names no real credentials or providers — only logical names. The per-environment `TeamBinding` resolves those names to real cluster resources and stays private. The same team chart runs unchanged on a developer's kind cluster (with stub providers) and on a production EKS / GKE cluster (with IRSA / Workload Identity-backed `ModelConfig`s). See §11 (Sharing & Local Development Model) and §15 (TeamBinding).
 
 ---
 
@@ -915,16 +920,48 @@ spec:
   loopRef:
     name: daily-review
 
+  # Optional: declare environment dependencies the team needs at deployment
+  # time. Each entry is a *logical name* the team's AgentSpecs/ToolSets/
+  # AgentChannels can reference via `fromTeam:` — the actual ModelConfig /
+  # Secret / AgentChannel / SandboxClass is supplied by a TeamBinding (§15)
+  # that lives in the same namespace. This is what makes a team chart
+  # shareable: the chart never names a real credential or provider.
+  requires:
+    models:
+      - name: primary
+        description: "Main reasoning model"
+      - name: cheap
+        description: "Cheap fast model for triage / cost-sensitive steps"
+        optional: true
+    credentials:
+      - name: github
+        description: "Git push + PR token for the coder agent"
+    channels:
+      - name: team-chat
+        description: "Where humans interact with the team"
+        optional: true
+    sandboxes:
+      - name: default
+        description: "Default sandbox class for all members"
+
 status:
-  phase: Ready                     # Ready | Degraded | Partial
+  phase: Ready                     # Ready | Degraded | Partial | Unbound
   readyAgents: 3
   totalAgents: 3
   activeInstances: 2
+  # Aggregated from the matching TeamBinding (if any). Reports which logical
+  # requires have been satisfied by a binding in this namespace.
+  bindingRef:
+    name: alpha-team-prod
+  unsatisfiedRequires: []          # populated when phase == Unbound
   conditions:
     - type: AllAgentsReady
       status: "True"
     - type: DispatcherReady
       status: "True"
+    - type: BindingsResolved
+      status: "True"
+      reason: TeamBindingApplied
 ```
 
 **Go type fields:**
@@ -936,6 +973,11 @@ type AgentTeamSpec struct {
     DispatcherRef   corev1.LocalObjectReference `json:"dispatcherRef"`
     PolicyRef       *corev1.LocalObjectReference `json:"policyRef,omitempty"`
     LoopRef         *corev1.LocalObjectReference `json:"loopRef,omitempty"`
+
+    // Requires declares the environment dependencies a team chart needs at
+    // deployment time. Each entry is a *logical name* — the actual resource
+    // is supplied by a TeamBinding in the same namespace. See §15 (TeamBinding).
+    Requires        TeamRequires         `json:"requires,omitempty"`
 }
 
 type AgentTeamMember struct {
@@ -949,6 +991,39 @@ type TeamSharedResources struct {
     SandboxClassRef *corev1.LocalObjectReference `json:"sandboxClassRef,omitempty"`
     ModelConfigRef  *corev1.LocalObjectReference `json:"modelConfigRef,omitempty"`
 }
+
+// TeamRequires declares logical dependency names a team chart needs from its
+// environment. An admission webhook refuses AgentInstance creation in this
+// namespace until every non-optional require has a matching binding.
+type TeamRequires struct {
+    Models      []TeamRequirement `json:"models,omitempty"`
+    Credentials []TeamRequirement `json:"credentials,omitempty"`
+    Channels    []TeamRequirement `json:"channels,omitempty"`
+    Sandboxes   []TeamRequirement `json:"sandboxes,omitempty"`
+}
+
+type TeamRequirement struct {
+    Name        string `json:"name"`
+    Description string `json:"description,omitempty"`
+    Optional    bool   `json:"optional,omitempty"`
+}
+```
+
+**Logical-ref resolution (`fromTeam:`):**
+
+`AgentSpec`, `ToolSet`, and `AgentChannel` may use a `fromTeam:` ref instead of a concrete `name:` ref. The AgentInstance / ToolSet / channel controllers resolve `fromTeam: <logical-name>` against the matching `TeamBinding` for the team this resource belongs to:
+
+```yaml
+# In a shareable team chart — no real names, no secret references:
+apiVersion: karo.dev/v1alpha1
+kind: AgentSpec
+metadata: {name: coder-agent, namespace: team-alpha}
+spec:
+  modelConfigRef:
+    fromTeam: primary           # resolves via TeamBinding
+  workspaceCredentials:
+    secretRef:
+      fromTeam: github          # resolves to a real Secret name
 ```
 
 **Shared resource propagation semantics (v0.4.0):**
@@ -1031,6 +1106,7 @@ type EffectiveBindings struct {
 - Create an `AgentMailbox` for each member that doesn't already have one
 - Aggregate team health into `status.phase` — `Ready` only when all agents are Ready
 - Watch for new agents added to the team and validate their readiness
+- **Bindings:** if `spec.requires` is non-empty, locate a matching `TeamBinding` (`spec.teamRef.name == this team`). Set `status.bindingRef`, populate `status.unsatisfiedRequires` with any non-optional requirement that has no binding entry, and surface a `BindingsResolved` condition. When unsatisfied, set `status.phase = Unbound` — the AgentInstance admission webhook will then refuse to create new pods for this team until a binding is applied.
 
 ---
 
@@ -2879,7 +2955,136 @@ sequenceDiagram
 
 ---
 
-### 15. Agent Gateway Integration (delegation, not a KARO CRD)
+### 15. TeamBinding
+
+**Purpose:** Per-environment overlay that satisfies an `AgentTeam`'s `spec.requires` block by binding *logical names* (e.g. `primary` model, `github` credential, `team-chat` channel, `default` sandbox) to real cluster resources. Inspired by gascity's `pack.toml` / `city.toml` split — the team chart is a **shareable artifact** that names no real credentials or providers; the binding is the **private, per-cluster overlay** that wires it into a specific environment.
+
+This is what makes a team setup card shareable. Sharers publish team charts; receivers apply a `TeamBinding` they keep private.
+
+```yaml
+apiVersion: karo.dev/v1alpha1
+kind: TeamBinding
+metadata:
+  name: alpha-team-prod              # one binding per (team × environment)
+  namespace: team-alpha
+spec:
+  teamRef:
+    name: alpha-team                 # the AgentTeam this binding satisfies
+
+  bindings:
+    models:
+      - name: primary                # logical name from AgentTeam.spec.requires
+        modelConfigRef:
+          name: claude-sonnet-prod   # real ModelConfig in this namespace
+      - name: cheap
+        modelConfigRef:
+          name: gemma-local
+
+    credentials:
+      - name: github
+        secretRef:
+          name: gh-token-prod        # real Secret (often sealed-secrets-managed)
+
+    channels:
+      - name: team-chat
+        agentChannelRef:
+          name: alpha-slack-prod
+
+    sandboxes:
+      - name: default
+        sandboxClassRef:
+          name: alpha-restricted
+
+status:
+  phase: Ready                       # Ready | Incomplete | Conflicting
+  satisfiedRequires:
+    - models/primary
+    - models/cheap
+    - credentials/github
+    - channels/team-chat
+    - sandboxes/default
+  conditions:
+    - type: AllRequiresSatisfied
+      status: "True"
+```
+
+**Go type fields:**
+```go
+type TeamBindingSpec struct {
+    TeamRef  corev1.LocalObjectReference `json:"teamRef"`
+    Bindings TeamBindings                `json:"bindings"`
+}
+
+type TeamBindings struct {
+    Models      []ModelBinding      `json:"models,omitempty"`
+    Credentials []CredentialBinding `json:"credentials,omitempty"`
+    Channels    []ChannelBinding    `json:"channels,omitempty"`
+    Sandboxes   []SandboxBinding    `json:"sandboxes,omitempty"`
+}
+
+type ModelBinding struct {
+    Name           string                      `json:"name"`           // logical name
+    ModelConfigRef corev1.LocalObjectReference `json:"modelConfigRef"`
+}
+
+type CredentialBinding struct {
+    Name      string                      `json:"name"`
+    SecretRef corev1.LocalObjectReference `json:"secretRef"`
+}
+
+type ChannelBinding struct {
+    Name            string                      `json:"name"`
+    AgentChannelRef corev1.LocalObjectReference `json:"agentChannelRef"`
+}
+
+type SandboxBinding struct {
+    Name            string                      `json:"name"`
+    SandboxClassRef corev1.LocalObjectReference `json:"sandboxClassRef"`
+}
+```
+
+**Resolution semantics:**
+
+When an AgentInstance, ToolSet, or AgentChannel references a logical name via `fromTeam: <name>`:
+
+1. Find the agent's `AgentTeam` (existing `findTeamForAgent` lookup).
+2. Find the `TeamBinding` whose `spec.teamRef.name` matches that team (most-recent `metadata.creationTimestamp` wins if multiple — emits a warning event).
+3. Look up `<name>` in the appropriate binding section (models / credentials / channels / sandboxes).
+4. Substitute the real `name:` from the binding before continuing reconciliation.
+
+If no binding entry exists for a non-optional require, the AgentInstance webhook **rejects pod creation** with `RequireUnbound: <kind>/<name>`. Optional requires resolve to nil and propagate as a Warning condition only.
+
+**Why a CRD instead of just Helm values:**
+
+- **Admission-time validation.** A webhook can refuse `AgentInstance` creation if a non-optional require is unbound. Helm values can't enforce that across resources.
+- **Visible in etcd.** The same logical-ref resolution path used at AgentInstance creation (`resolveEffectiveBindings`) needs the binding to be a live API object, not a templating-time substitution.
+- **Auditable separation.** Bindings can be RBAC-scoped to platform/SRE, while team charts are owned by the team. `kubectl get teambinding -A` is the audit query for "what credentials does each team actually use?".
+- **GitOps-friendly without leaking secrets.** Team charts live in the team's repo; bindings live in a private repo (or are sealed-secrets-managed) and reference Secrets that never leave the cluster.
+
+**Controller responsibilities:**
+- Validate every binding's target (`ModelConfigRef`, `SecretRef`, `AgentChannelRef`, `SandboxClassRef`) exists in the namespace and is `Ready`.
+- For each binding, validate the logical `name` matches an entry in the referenced `AgentTeam.spec.requires`. Emit `Warning` event if the binding declares unknown logical names (binding still applies; team owns its requires list).
+- Set `status.satisfiedRequires` and `status.phase`.
+- Trigger a reconcile of the `AgentTeam` and of every `AgentSpec` member so their effective bindings refresh.
+- Watch `Secret`, `ModelConfig`, `AgentChannel`, `SandboxClass` events in the namespace and re-reconcile when a referenced object changes.
+
+**Sharing model — what goes where:**
+
+| Lives in the **team chart** (shareable, committed) | Lives in the **TeamBinding** + private chart (per-environment, gitignored / sealed) |
+|---|---|
+| `AgentTeam` (with `requires:`) | `TeamBinding` |
+| `AgentSpec` (uses `fromTeam:` refs only) | `ModelConfig` (carries API keys, IRSA / Workload Identity refs) |
+| `ToolSet` (uses `fromTeam:` for credentials only) | `Secret` (git tokens, MCP tokens, channel webhook URLs) |
+| `EvalSuite` | `AgentChannel` (Slack webhook URL, Telegram bot token) |
+| `AgentPolicy` | `SandboxClass` (cluster-specific runtimeClassName, e.g. `gvisor` vs `kata`) |
+| `TaskGraphTemplate` (v1beta1) | `MemoryStore` (mem0 API key) |
+| `AgentChannel` *type* templates | Cluster-specific things: storage class, ingress class, image pull secrets |
+
+The team chart can be `helm push`'d to an OCI registry and consumed by anyone. The binding never leaves the operating cluster.
+
+---
+
+### 16. Agent Gateway Integration (delegation, not a KARO CRD)
 
 **Purpose:** Route agent traffic — agent→LLM, agent→tool (MCP), and agent→agent (A2A) — through the [agentgateway.dev](https://github.com/agentgateway/agentgateway) data plane, so rate limits, budgets, auth, provider failover, and unified observability are enforced at request time rather than in each agent pod.
 
@@ -4657,16 +4862,373 @@ To use any alternative harness, set `runtime.image` in the AgentSpec. The only r
 
 ---
 
+## Sharing & Local Development Model
+
+This section defines two things gascity (Yegge's multi-agent SDK) ships natively that KARO needs to match: a **shareable team artifact** that contains no secrets, and a **one-command local dev loop** that brings up a working environment on a kind cluster. The same artifacts run unchanged against a remote production cluster.
+
+The design goal: a team can publish a "team setup card" to any colleague, who can run it locally on kind today and on EKS/GKE tomorrow, with secrets and per-environment config staying private and per-cluster.
+
+### Two-layer split: Team Chart + TeamBinding
+
+Inspired by gascity's `pack.toml` (portable) vs `city.toml` (local) split, KARO uses Kubernetes-native names:
+
+```
+┌────────────────────────────────────────────────────────────┐
+│  Team Chart (Helm chart, OCI-publishable, committed)       │
+│  ────────────────────────────────────────────────────────  │
+│  AgentTeam (with spec.requires)                            │
+│  AgentSpec(s)         — use fromTeam: refs only            │
+│  ToolSet              — use fromTeam: for credentials      │
+│  EvalSuite                                                 │
+│  AgentPolicy                                               │
+│  TaskGraphTemplate(s) (v1beta1)                            │
+│  AgentChannel type templates (no webhook URLs)             │
+└────────────────────────────────────────────────────────────┘
+                             │
+                             │ helm install / kubectl apply -k
+                             ▼
+┌────────────────────────────────────────────────────────────┐
+│  TeamBinding (per-environment, private, often sealed)      │
+│  ────────────────────────────────────────────────────────  │
+│  TeamBinding.spec.bindings:                                │
+│    models[]      → real ModelConfig refs                   │
+│    credentials[] → real Secret refs                        │
+│    channels[]    → real AgentChannel refs                  │
+│    sandboxes[]   → real SandboxClass refs                  │
+│                                                            │
+│  Plus the resources the binding points at:                 │
+│    ModelConfig (API keys / IRSA / Workload Identity)       │
+│    Secret (git tokens, MCP tokens, channel webhooks)       │
+│    AgentChannel (Slack webhook URL, Telegram bot token)    │
+│    SandboxClass (cluster-specific runtimeClassName)        │
+└────────────────────────────────────────────────────────────┘
+```
+
+The team chart names *no* real credentials — only logical names like `primary` / `cheap` / `github` / `team-chat`. The receiver supplies the binding. See §15 (TeamBinding) for the CRD; this section covers the workflow.
+
+### Repository layout (recommended)
+
+A team that wants to share its setup organises two repos (or two paths inside one repo):
+
+```
+acme-alpha-team/                            # PUBLIC — shareable team chart
+├── Chart.yaml
+├── values.yaml                             # tunables only, NO secrets
+├── README.md                               # what bindings the chart needs
+└── templates/
+    ├── agentteam.yaml                      # with spec.requires:
+    ├── agentspec-planner.yaml              # uses fromTeam: refs
+    ├── agentspec-coder.yaml
+    ├── agentspec-reviewer.yaml
+    ├── toolset.yaml
+    ├── evalsuite.yaml
+    ├── agentpolicy.yaml
+    └── dispatcher.yaml
+
+acme-alpha-bindings/                        # PRIVATE — never published
+├── kind/                                   # local dev binding
+│   ├── teambinding.yaml                    # points at stub model + fake creds
+│   ├── modelconfig-stub.yaml               # provider: stub
+│   └── sandboxclass-runc.yaml
+├── prod/                                   # production binding
+│   ├── teambinding.yaml
+│   ├── modelconfig-claude-prod.yaml        # IRSA-backed, no static keys
+│   ├── modelconfig-gemma-cheap.yaml
+│   ├── sealed-secrets/
+│   │   ├── github-token.yaml               # bitnami-labs/sealed-secrets
+│   │   └── slack-webhook.yaml
+│   ├── agentchannel-slack-prod.yaml
+│   └── sandboxclass-gvisor.yaml
+└── eks-staging/
+    └── ...
+```
+
+The team chart is `helm push`'d to an OCI registry (Harbor, GHCR, ECR, Artifact Registry). The bindings repo is private; Secret material is sealed-secrets-managed so even the bindings repo carries no plaintext. Operationally, the only thing that crosses environments is the team chart digest.
+
+### Bring-up sequence (identical for kind and remote)
+
+```bash
+# 1. Install the operator (one-time per cluster)
+helm install karo karo/karo --namespace karo-system --create-namespace
+
+# 2. Install the shared team chart from any OCI registry
+helm install alpha oci://ghcr.io/acme/charts/alpha-team \
+    --namespace team-alpha --create-namespace --version 1.4.0
+
+# 3. Apply the per-environment binding (this is where kind vs prod differ)
+kubectl apply -k acme-alpha-bindings/kind/        # local
+# or
+kubectl apply -k acme-alpha-bindings/prod/        # remote
+
+# 4. The AgentTeam goes Ready once status.bindingRef is populated
+#    and status.unsatisfiedRequires is empty.
+kubectl wait --for=condition=BindingsResolved agentteam/alpha-team \
+    --namespace team-alpha --timeout=60s
+```
+
+If step 3 is skipped or incomplete, the AgentTeam reports `phase: Unbound` and the AgentInstance admission webhook refuses pod creation. There is no silent fallback to ambient credentials — this is what makes the sharing story safe.
+
+### Local kind parity: `karo dev up`
+
+For one-command local bring-up that matches gascity's `gc init` ergonomics, KARO ships a CLI:
+
+```bash
+karo dev up                         # ensures kind cluster, installs operator,
+                                    # deploys a sample team with provider:stub,
+                                    # tails events
+karo dev up --team ./charts/alpha   # use a specific team chart
+karo dev up --binding ./bindings/kind   # use a specific binding overlay
+karo dev down                       # tears down the kind cluster
+```
+
+`karo dev up` performs the following deterministically:
+
+1. Create a kind cluster named `karo-dev` (idempotent — reuses if present).
+2. `helm install karo` from local chart (`charts/karo`) into `karo-system`.
+3. `kubectl apply` the cert-manager manifest if not present (webhook TLS).
+4. Install the team chart (default: the bundled `charts/sample-team`).
+5. Apply a default kind binding that wires every required model to `provider: stub`, every required credential to a fake secret, every required channel to a no-op log channel, and every required sandbox to `runtimeClassName: ""` (default runtime — kind doesn't ship gVisor).
+6. Stream `karo events tail --team alpha-team` to stdout.
+
+Total time on a developer laptop: under 90s on warm caches. No API keys, no Slack tokens, no git PAT required to see the agent loop run end-to-end.
+
+### Stub model provider
+
+To make local dev work without LLM API keys, `ModelConfig` adds a new provider:
+
+```yaml
+apiVersion: karo.dev/v1alpha1
+kind: ModelConfig
+metadata: {name: stub-local, namespace: team-alpha}
+spec:
+  provider: stub
+  stub:
+    # Canned response per task type. The agent-runtime-mcp sidecar
+    # resolves ModelConfig.spec.stub and short-circuits the model call.
+    responses:
+      - matchTaskType: implement
+        body: |
+          // stub response: pretended to write code for {{ .task.title }}
+          done()
+      - matchTaskType: review
+        body: "LGTM (stub)"
+      - default: |
+          stub response for {{ .task.title }}
+    # Optional: simulate latency so eval gates and timeouts are exercised.
+    latencyMs: 250
+```
+
+The stub provider is local-dev-only and is rejected by an admission policy in production clusters via a `karo.dev/disable-stub-provider: "true"` namespace annotation set by the platform team.
+
+### Remote-cluster parity
+
+Nothing in the team chart changes between kind and EKS/GKE. The differences live entirely in the binding overlay:
+
+| Concern | kind binding | EKS binding | GKE binding |
+|---|---|---|---|
+| `models.primary` | `provider: stub` | `provider: bedrock` (IRSA) | `provider: vertexai` (Workload Identity) |
+| `credentials.github` | fake Secret | sealed-secrets `gh-token` | sealed-secrets `gh-token` |
+| `channels.team-chat` | no-op log channel | real Slack `AgentChannel` | real Slack `AgentChannel` |
+| `sandboxes.default` | default runtime | `runtimeClassName: gvisor` | `runtimeClassName: gvisor` |
+
+Because the resolution path runs at AgentInstance creation time (already covered by `resolveEffectiveBindings`, extended with the binding lookup), the only new admission-time check is "non-optional requires must have binding entries."
+
+### Slinging tasks: `karo sling`
+
+`karo sling` is the manual dispatch command — the equivalent of gascity's `gc sling`, and the everyday way for a human (developer, on-call, support engineer) to drop a task onto a team without writing a `TaskGraph` YAML by hand. The same command works against a local kind cluster and any remote cluster; it uses your current kubeconfig context.
+
+**Common forms:**
+
+```bash
+# Drop a task on a team — Dispatcher picks the right member
+karo sling alpha-team "implement OAuth login"
+
+# Pin to a specific team member
+karo sling alpha-team/coder-agent "rebase feature/oauth onto main"
+
+# Read the body from a file (long task descriptions)
+karo sling alpha-team --type implement -f task.md
+
+# Read from stdin (pipe-friendly)
+git diff main..HEAD | karo sling alpha-team --type review -
+
+# Block until the task closes, with a timeout
+karo sling alpha-team --wait --timeout 10m "draft a release blog post for v1.4"
+
+# Add a follow-up task into an existing TaskGraph (subject to AgentPolicy
+# external-mutation rules — webhook will reject if not permitted)
+karo sling alpha-team --into feature-auth --needs task-3 \
+    "add e2e test for refresh token flow"
+
+# Different cluster, same command — uses kubeconfig context
+karo --context eks-prod sling alpha-team "rotate the staging API key"
+
+# Print what would be applied without doing it
+karo sling alpha-team --dry-run -o yaml "..."
+```
+
+**Targeting:**
+
+- `<team>` — bare team name. Resolved in the current kubectl namespace; errors with a list of matches if ambiguous across namespaces.
+- `<namespace>/<team>` — fully qualified.
+- `<team>/<agent>` — pin to a specific `AgentSpec` member of the team. The CLI validates that the agent is in `AgentTeam.spec.agents[]` before submitting. The generated task carries `assignedAgentSpec: <agent>` so the Dispatcher honours the pin.
+
+**Flags:**
+
+| Flag | Default | Notes |
+|---|---|---|
+| `--type` | `implement` | one of `implement`, `review`, `eval`, `approval` |
+| `--priority` | `P2` | `P0` … `P3` |
+| `-f <path>` / `-` | — | read task body from file or stdin |
+| `--context-file <path>` | — | attach a file as `task.attachments[]` |
+| `--wait` | false | block until the task reaches a terminal state |
+| `--timeout` | `10m` | maximum wait time, only meaningful with `--wait` |
+| `--into <taskgraph>` | — | append to an existing TaskGraph instead of creating one |
+| `--needs <task-id>` | — | dependency for the new task; only with `--into` |
+| `--namespace`, `-n` | current ns | override the team's namespace |
+| `--context` | current | kubeconfig context (kind / EKS / GKE / etc.) |
+| `--dry-run` | false | print the resource that would be created, do nothing |
+| `-o`, `--output` | text | `text`, `yaml`, `json` |
+| `--label k=v` | — | extra labels for the TaskGraph; repeatable |
+
+**What sling actually does:**
+
+1. Resolves the team (and, if pinned, the member agent) via the Kubernetes API using the current kubeconfig.
+2. Builds a `TaskGraph` with a single task:
+   - `metadata.name: sling-<unix-ts>-<5-char-rand>`
+   - `metadata.labels: karo.dev/source=sling, karo.dev/user=$USER`
+   - `metadata.annotations: karo.dev/sling-cli-version=<v>`
+   - `spec.tasks[0].name: main`
+   - `spec.tasks[0].type: <--type>` (default `implement`)
+   - `spec.tasks[0].priority: <--priority>` (default `P2`)
+   - `spec.tasks[0].description: <body>`
+   - `spec.tasks[0].assignedAgentSpec: <agent>` (only when pinned)
+3. `kubectl create`s it in the team's namespace. The `Dispatcher` reconciliation does the rest — it sees the new `Open` task and delivers a `TaskAssigned` message to the matching `AgentMailbox`.
+4. If `--wait` is set, sling watches the TaskGraph status subresource until `status.aggregateStatus` reaches `Closed` or `Failed`, streaming task-phase events to stdout. When the typed control-plane API ships (v1beta1) the watch uses SSE; until then it uses a `kubectl watch` fallback.
+
+**`--into <existing-taskgraph>`:**
+
+Sling does **not** create a new TaskGraph. Instead it submits a task-mutation request against the named TaskGraph, going through the existing `AgentPolicy.taskMutation` gate. For the gate to permit human-initiated sling mutations, the team's policy must include:
+
+```yaml
+apiVersion: karo.dev/v1alpha1
+kind: AgentPolicy
+metadata: {name: alpha-policy, namespace: team-alpha}
+spec:
+  taskMutation:
+    externalSources:
+      - sling                  # permit `karo sling --into` for this team
+    # ... existing agent-mutation rules unchanged
+```
+
+If `externalSources` doesn't include `sling`, the admission webhook rejects the mutation with reason `SlingNotPermitted` and the CLI prints the policy doc link. This keeps sling under the same governance as agent-initiated mutations.
+
+**Output:**
+
+Default, one line plus a follow-up command:
+
+```
+$ karo sling alpha-team "implement OAuth login"
+taskgraph.karo.dev/sling-1715520031-x9k3p created (team alpha-team, agent: dispatcher-routed)
+follow:  karo task watch sling-1715520031-x9k3p
+```
+
+With `--wait`, sling streams the relevant TaskGraph events:
+
+```
+$ karo sling alpha-team --wait "..."
+[sling-1715520031-x9k3p] TaskGraphCreated
+[sling-1715520031-x9k3p task/main] Open → InProgress (agent: coder-agent)
+[sling-1715520031-x9k3p task/main] InProgress → Closed (duration: 3m12s)
+done.
+```
+
+**Local kind, identical command:**
+
+```bash
+karo dev up                                          # bring up kind + sample team
+karo sling sample-team "say hello to the world"
+# → uses the kind binding's provider:stub, returns a canned response in ~250ms
+```
+
+The kind binding wires `models.primary` to a `ModelConfig` with `provider: stub`, so this round-trips through Dispatcher → AgentMailbox → harness → `agent-runtime-mcp` → `karo_complete_task` without any real LLM call. Same command, same code path, same observability — but offline.
+
+**Auth & RBAC:**
+
+`karo sling` is, semantically, `kubectl create taskgraph` with smart defaults. RBAC is standard:
+
+- the user needs `create taskgraphs` in the team's namespace
+- for `--into`, the user additionally needs `update taskgraphs/status` rights (or the operator's external-mutation endpoint, see v1beta1)
+
+Operators typically grant team developers a `karo-sling` `Role` bound to their team's namespace.
+
+**Why sling targets teams, not agents, by default:**
+
+Pinning to a specific agent bypasses the Dispatcher's capability matching, load balancing, and on-demand scaling. The team-level target keeps the routing decision where it belongs — in the Dispatcher — and only escalates to a pin when the human explicitly knows better. This matches Design Principle #7 (Orchestration is deterministic).
+
+### `karo` CLI command surface (v1alpha1)
+
+The CLI is a thin wrapper over the Kubernetes API and the operator's existing surfaces — nothing it does is impossible with `kubectl`, but the ergonomics matter for adoption.
+
+```
+# Local lifecycle
+karo dev up | down                       # kind cluster + operator + sample team
+
+# Teams & bindings
+karo team list                           # list AgentTeams across namespaces
+karo team status <name>                  # readiness + binding satisfaction
+karo team scaffold <name>                # generate a starter team chart
+karo binding generate <team>             # generate a TeamBinding skeleton
+                                          # from the team's spec.requires
+
+# Manual dispatch (the everyday command)
+karo sling <team> "<task>"               # send a task to a team's mailbox
+karo sling <team>/<agent> "<task>"       # pin to a specific team member
+karo sling <team> --into <tg> "<task>"   # append to an existing TaskGraph
+karo sling <team> --wait "<task>"        # block until terminal
+
+# Task & mailbox inspection
+karo task list [--team <name>]           # list TaskGraphs
+karo task watch <name>                   # tail status of a TaskGraph
+karo task submit <team> "<task>"         # canonical alias for `karo sling`
+karo mailbox tail <agent>                # tail AgentMailbox messages
+
+# Observability
+karo events tail [--team <name>]         # SSE tail of operator events (v1beta1
+                                          # API; falls back to kubectl watch)
+karo logs <agent-instance>               # alias for kubectl logs +
+                                          # agent-runtime-mcp sidecar merge
+```
+
+`karo events tail` requires the typed control-plane API (a future v1beta1 item — until then the CLI falls back to a `kubectl get events --watch` view).
+
+### Why a CRD-based binding instead of pure Helm values
+
+A natural reaction is "this is just Helm values." It isn't, for three reasons:
+
+1. **Admission-time enforcement.** Helm values are templating-time only. A misnamed binding or a missing required model would render successfully but fail confusingly at runtime. The TeamBinding webhook refuses AgentInstance creation if a non-optional require is unbound.
+2. **Late binding.** The binding can be applied or updated *after* the team chart, and the AgentTeam controller will re-reconcile. This matches GitOps flows where chart and bindings are managed by different repos and possibly different teams.
+3. **Auditability.** `kubectl get teambinding -A -o yaml` is the single audit query for "what credentials does each team actually use in this cluster?". With Helm values that information is scattered across release-history secrets.
+
+### What this section does NOT introduce
+
+- No new Helm chart format. Teams ship standard Helm charts; the only convention is "use `fromTeam:` refs and declare `spec.requires`."
+- No package registry. Use any OCI registry that supports Helm.
+- No new RBAC model. Standard namespace RBAC: team owners can write team charts; platform/SRE owns `TeamBinding` and the Secrets it points at.
+
+---
+
 ## Installation
 
 ### Prerequisites
 
-- Kubernetes 1.28+
+- Kubernetes 1.28+ (kind 0.22+ for local dev)
 - cert-manager v1.13+ (for webhook TLS)
 - `kubectl` configured
 - Optional: gVisor or Kata Containers for strong sandbox isolation
 - Optional: mem0 account and API key
 - Optional: GitHub/Gitea/GitLab token secrets for coder agent git access
+- Optional: [bitnami-labs/sealed-secrets](https://github.com/bitnami-labs/sealed-secrets) for binding-repo secret management
 
 ### Helm Installation
 
@@ -4922,14 +5484,15 @@ Implement in dependency order:
 10. TaskGraph           (deps: EvalSuite, AgentPolicy — event-based only, no Dispatcher import)
 11. Dispatcher          (deps: AgentSpec, AgentMailbox, TaskGraph)
 12. AgentTeam           (deps: AgentSpec, MemoryStore, ToolSet, Dispatcher)
-13. AgentLoop           (deps: AgentSpec, Dispatcher, EvalSuite)
-14. AgentChannel        (deps: AgentTeam, TaskGraph, Dispatcher, AgentMailbox)
-15. agent-runtime-mcp   (deps: all CRD types — MCP sidecar, builds separately as cmd/agent-runtime-mcp)
+13. TeamBinding         (deps: AgentTeam, ModelConfig, AgentChannel, SandboxClass, core/Secret — satisfies AgentTeam.spec.requires; new in this revision)
+14. AgentLoop           (deps: AgentSpec, Dispatcher, EvalSuite)
+15. AgentChannel        (deps: AgentTeam, TaskGraph, Dispatcher, AgentMailbox)
+16. agent-runtime-mcp   (deps: all CRD types — MCP sidecar, builds separately as cmd/agent-runtime-mcp)
 ```
 
-**Agent Gateway integration is not a separate step** — it lives inside the ModelConfig and ToolSet controllers (steps 2 and 4). The translation helper lives in `internal/gateway/translator.go`; see §15 for the contract.
+**Agent Gateway integration is not a separate step** — it lives inside the ModelConfig and ToolSet controllers (steps 2 and 4). The translation helper lives in `internal/gateway/translator.go`; see §16 for the contract.
 
-**Note:** Step 15 (`agent-runtime-mcp`) is the MCP sidecar server. It is a separate binary (`cmd/agent-runtime-mcp/main.go`) that imports the CRD types but is not a controller — it runs inside agent pods. It can be implemented in parallel with steps 10-14 since it only depends on the API types, not on controller logic. See the [Agent Runtime Contract](#agent-runtime-contract) section for the full MCP tool specification.
+**Note:** Step 16 (`agent-runtime-mcp`) is the MCP sidecar server. It is a separate binary (`cmd/agent-runtime-mcp/main.go`) that imports the CRD types but is not a controller — it runs inside agent pods. It can be implemented in parallel with steps 10-15 since it only depends on the API types, not on controller logic. See the [Agent Runtime Contract](#agent-runtime-contract) section for the full MCP tool specification.
 
 **Note on TaskGraph ↔ Dispatcher coupling:**
 
@@ -5423,20 +5986,23 @@ func validateNoCycles(tasks []karov1alpha1.Task) error {
 
 ## Roadmap
 
-### v1alpha1 (Initial Release) — 14 CRDs
-- ModelConfig (Anthropic, OpenAI, AWS Bedrock/IRSA, GKE Vertex/Workload Identity, Ollama)
-- AgentSpec (with workspaceCredentials for git), AgentInstance, AgentTeam
-- MemoryStore (mem0), ToolSet (MCP-only), SandboxClass (pluggable runtimeClassName)
+### v1alpha1 (Initial Release) — 15 CRDs
+- ModelConfig (Anthropic, OpenAI, AWS Bedrock/IRSA, GKE Vertex/Workload Identity, Ollama, **stub** for local dev)
+- AgentSpec (with workspaceCredentials for git, supports `fromTeam:` logical refs), AgentInstance, AgentTeam (with `spec.requires`)
+- **TeamBinding** — per-environment overlay that satisfies an AgentTeam's `spec.requires` (§15). Enables shareable team charts that name no real credentials.
+- MemoryStore (mem0), ToolSet (MCP-only, supports `fromTeam:` for credentials), SandboxClass (pluggable runtimeClassName)
 - AgentLoop, TaskGraph (tasks + evalGate + mutation + spec/status split), Dispatcher, AgentMailbox
 - AgentPolicy (with taskGraph mutation governance), EvalSuite (library + gate runner)
 - AgentChannel (Slack integration, approval gates, multi-team handoff)
-- Agent Gateway integration (delegation) — `ModelConfig.gatewayRef` and `ToolSet.gatewayRef` render native `AgentgatewayBackend` + Gateway API `HTTPRoute` attached to a user-owned Gateway (see §15). No KARO gateway CRD.
+- Agent Gateway integration (delegation) — `ModelConfig.gatewayRef` and `ToolSet.gatewayRef` render native `AgentgatewayBackend` + Gateway API `HTTPRoute` attached to a user-owned Gateway (see §16). No KARO gateway CRD.
 - `agent-runtime-mcp` sidecar — MCP server auto-injected into every AgentInstance pod (8 tools)
 - Reference agent harnesses: Goose (model-agnostic) and Claude Code (maximum capability, Vertex AI/Bedrock support)
 - Helm chart + Kustomize installation
-- Validating webhooks for all critical resources
+- Validating webhooks for all critical resources (including `RequireUnbound` rejection for AgentInstance when team requires are unsatisfied)
 - Prometheus metrics via controller-runtime
 - Sample manifests for all CRDs including provider-specific ModelConfig examples
+- **`karo` CLI** (`karo dev up/down`, `karo sling`, `karo team scaffold`, `karo binding generate`, `karo task watch`, `karo mailbox tail`, `karo events tail`) — local kind parity with one-command bring-up, identical commands against remote clusters. `karo sling <team> "<task>"` is the everyday manual-dispatch command (§11).
+- **Sample team chart + sample bindings** (`charts/sample-team`, `bindings/kind`, `bindings/eks`, `bindings/gke`) demonstrating the shareable / private split end-to-end
 
 ### v1beta1
 - `InteractionRecord` CRD — structured interaction history / episodic memory
@@ -5449,7 +6015,8 @@ func validateNoCycles(tasks []karov1alpha1.Task) error {
 - AgentChannel additional platforms: WhatsApp (Business API), Signal (signal-cli), Matrix, Google Chat, Mattermost, LINE — inspired by OpenClaw's 20+ channel adapter ecosystem
 - AgentChannel cross-platform identity: bind the same human across Slack + Telegram + Discord so context is shared regardless of originating platform
 - OLM (OperatorHub) packaging
-- KARO CLI (`karo`) for local development
+- Typed control-plane HTTP/SSE API (OpenAPI'd) — powers `karo events tail`, `karo task watch`, third-party dashboards, and external orchestrators. Inspired by gascity's supervisor REST surface.
+- `TaskGraphTemplate` CRD — reusable, parameterised TaskGraphs with loop expansion and conditional step inclusion. Materialises into a concrete `TaskGraph` (gascity formula → molecule analogue).
 - Federated TaskGraph — cross-namespace work items
 - Azure OpenAI ModelConfig with Managed Identity (no static key)
 
@@ -5498,7 +6065,7 @@ The following open-source projects operate at layers KARO intentionally leaves t
 
 - **[llm-d](https://github.com/llm-d/llm-d)** — Kubernetes-native distributed LLM inference built on vLLM. Provides high-performance model serving with smart load balancing (KV-cache aware, P/D aware) and scale-to-zero. Fits behind `ModelConfig` as a self-hosted inference backend (reachable via an OpenAI-compatible endpoint). KARO orchestrates agents; llm-d serves the models those agents call.
 
-- **[Agent Gateway (agentgateway.dev)](https://github.com/agentgateway/agentgateway)** — Open-source proxy for agent-to-LLM, agent-to-tool, and agent-to-agent traffic using MCP and A2A protocols. Provides request-level governance, observability, failover, and budget controls via its own `AgentgatewayBackend` CRD plus standard Kubernetes Gateway API resources. KARO does not re-implement gateway functionality — it **delegates** to agentgateway.dev. The KARO operator translates `ModelConfig` and `ToolSet` resources (when they carry a `gatewayRef`) into native `AgentgatewayBackend` + `HTTPRoute` objects attached to a user-owned Gateway. See Section 15 for the contract, including provider-specific translation (anthropic, openai, bedrock, vertexai) and the IRSA / Workload Identity wiring required for Bedrock and Vertex.
+- **[Agent Gateway (agentgateway.dev)](https://github.com/agentgateway/agentgateway)** — Open-source proxy for agent-to-LLM, agent-to-tool, and agent-to-agent traffic using MCP and A2A protocols. Provides request-level governance, observability, failover, and budget controls via its own `AgentgatewayBackend` CRD plus standard Kubernetes Gateway API resources. KARO does not re-implement gateway functionality — it **delegates** to agentgateway.dev. The KARO operator translates `ModelConfig` and `ToolSet` resources (when they carry a `gatewayRef`) into native `AgentgatewayBackend` + `HTTPRoute` objects attached to a user-owned Gateway. See Section 16 for the contract, including provider-specific translation (anthropic, openai, bedrock, vertexai) and the IRSA / Workload Identity wiring required for Bedrock and Vertex.
 
 llm-d remains a complementary inference-serving layer — KARO does not bundle it.
 
