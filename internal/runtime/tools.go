@@ -8,6 +8,7 @@ import (
 	"time"
 
 	karov1alpha1 "github.com/joe2far/karo/api/v1alpha1"
+	"github.com/joe2far/karo/internal/dag"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -403,6 +404,9 @@ func (h *ToolHandler) addTask(ctx context.Context, args json.RawMessage) (json.R
 	}
 
 	tg.Spec.Tasks = append(tg.Spec.Tasks, newTask)
+	if err := dag.ValidateNoCycles(tg.Spec.Tasks); err != nil {
+		return nil, fmt.Errorf("rejected: adding task %q would create a cycle: %w", params.Task.ID, err)
+	}
 	if err := h.client.Update(ctx, &tg); err != nil {
 		return nil, err
 	}
