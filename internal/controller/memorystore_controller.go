@@ -83,6 +83,12 @@ func (r *MemoryStoreReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	var backendMsg string
 
 	switch memoryStore.Spec.Backend.Type {
+	case "inmemory":
+		// Per-pod, process-local memory. No external dependency, no
+		// connectivity to validate. Useful for local development and
+		// tutorials. Persistence is not provided — agent pod restarts
+		// drop the contents.
+		backendMsg = "inmemory backend configured (no persistence across pod restarts)"
 	case "mem0":
 		if memoryStore.Spec.Backend.Mem0 == nil {
 			backendReachable = false
@@ -120,7 +126,7 @@ func (r *MemoryStoreReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		backendMsg = fmt.Sprintf("%s backend type configured", memoryStore.Spec.Backend.Type)
 	default:
 		backendReachable = false
-		backendMsg = fmt.Sprintf("unsupported backend type: %s (supported: mem0, redis, pgvector)", memoryStore.Spec.Backend.Type)
+		backendMsg = fmt.Sprintf("unsupported backend type: %s (supported: inmemory, mem0, redis, pgvector)", memoryStore.Spec.Backend.Type)
 	}
 
 	// Validate scope.

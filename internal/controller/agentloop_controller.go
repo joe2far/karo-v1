@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -43,6 +44,7 @@ func (r *AgentLoopReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	// Validate triggers.
 	scheduleValid := true
 	var validationMsg string
+	var unimplementedTriggers []string
 	for i, trigger := range loop.Spec.Triggers {
 		switch trigger.Type {
 		case "cron":
@@ -54,9 +56,14 @@ func (r *AgentLoopReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 			if trigger.Source == nil {
 				scheduleValid = false
 				validationMsg = fmt.Sprintf("trigger[%d]: event trigger requires a source", i)
+			} else {
+				unimplementedTriggers = append(unimplementedTriggers,
+					fmt.Sprintf("trigger[%d]=event(%s/%s/%s)", i,
+						trigger.Source.Kind, trigger.Source.Name, trigger.Source.Event))
 			}
 		case "webhook":
-			// Webhook triggers are valid without additional config.
+			unimplementedTriggers = append(unimplementedTriggers,
+				fmt.Sprintf("trigger[%d]=webhook", i))
 		default:
 			scheduleValid = false
 			validationMsg = fmt.Sprintf("trigger[%d]: unknown trigger type %q", i, trigger.Type)
@@ -94,6 +101,32 @@ func (r *AgentLoopReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		}
 		r.Recorder.Event(&loop, "Warning", "InvalidTrigger", validationMsg)
 		return ctrl.Result{}, nil
+	}
+
+	// Report which trigger types this controller actually fires. v0.4.0-alpha
+	// only wires cron triggers (via CronJob). event and webhook triggers
+	// validate cleanly but are not yet dispatched by the operator.
+	if len(unimplementedTriggers) > 0 {
+		msg := fmt.Sprintf("trigger types not yet dispatched in v0.4.0-alpha (cron is implemented; event and webhook are no-ops): %s",
+			strings.Join(unimplementedTriggers, ", "))
+		setCondition(&loop.Status.Conditions, metav1.Condition{
+			Type:               "TriggersImplemented",
+			Status:             metav1.ConditionFalse,
+			ObservedGeneration: loop.Generation,
+			LastTransitionTime: metav1.Now(),
+			Reason:             "PartialTriggerSupport",
+			Message:            msg,
+		})
+		r.Recorder.Event(&loop, "Warning", "UnimplementedTriggers", msg)
+	} else {
+		setCondition(&loop.Status.Conditions, metav1.Condition{
+			Type:               "TriggersImplemented",
+			Status:             metav1.ConditionTrue,
+			ObservedGeneration: loop.Generation,
+			LastTransitionTime: metav1.Now(),
+			Reason:             "AllTriggersDispatched",
+			Message:            "All declared trigger types are dispatched by the controller",
+		})
 	}
 
 	// Create/update CronJobs for cron triggers.

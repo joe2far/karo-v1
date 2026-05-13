@@ -90,6 +90,7 @@ spec:
                     type: object
                   type:
                     enum:
+                    - inmemory
                     - mem0
                     - redis
                     - pgvector

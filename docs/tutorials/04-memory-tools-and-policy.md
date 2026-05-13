@@ -42,21 +42,23 @@ We add three resources to the existing tutorial namespace:
 ### `MemoryStore` — persistent recall
 
 KARO doesn't ship a memory engine itself. `MemoryStore` is a binding to
-one of three backends (enum on `spec.backend.type`):
+one of four backends (enum on `spec.backend.type`):
 
-- `redis` — a Redis instance you provide. Cheapest path for local dev;
-  we use this in the tutorial.
+- `inmemory` — process-local, **no external dependency**. The simplest
+  option for tutorials; contents are lost on agent pod restart.
+- `redis` — a Redis instance you provide. Survives pod restarts; we use
+  this in the tutorial below to demonstrate a real backend deployment.
 - `pgvector` — a Postgres + pgvector deployment, for similarity recall.
 - `mem0` — [mem0.ai](https://mem0.ai), a managed memory service.
 
 ```yaml
 spec:
   backend:
-    type: redis
-  scope: team             # agent-local | team | org
+    type: redis              # or inmemory | pgvector | mem0
+  scope: team                # agent-local | team | org
   retentionDays: 30
   maxMemories: 1000
-  categories:             # optional, just labels for stored memories
+  categories:                # optional, just labels for stored memories
     - architecture-decisions
     - review-feedback
 ```
@@ -65,6 +67,11 @@ spec:
 memory — that's how the planner can recall context the greeter wrote
 last run. `agent-local` scopes memory to a single AgentSpec; `org`
 scopes it across teams in the same namespace.
+
+> If you'd rather skip the Redis deployment for this run, replace
+> `backend.type: redis` with `backend.type: inmemory` and delete the
+> Redis Deployment + Service from the YAML in step 1. The wiring is
+> identical; you just won't get persistence across agent pod restarts.
 
 Agents call into the memory backend through the
 `agent-runtime-mcp` sidecar's `karo_query_memory` and

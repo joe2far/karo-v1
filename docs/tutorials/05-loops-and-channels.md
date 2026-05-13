@@ -42,18 +42,24 @@ fallback so you can complete it without a Slack workspace.
 Schedules autonomous runs of an agent. The trigger types:
 
 - `cron` — standard 5-field cron expression (`"*/5 * * * *"`).
+  **Implemented in v0.4.0-alpha** — the AgentLoop controller creates a
+  Kubernetes `CronJob` per cron trigger.
 - `event` — fires when a Kubernetes event matches `source.kind`,
-  `source.name`, and `source.event`. Common pattern: re-run the planner
-  whenever a TaskGraph fails (`source.kind: TaskGraph`, `event:
-  TaskFailed`).
-- `webhook` — POST endpoint exposed by the operator that fires the loop
-  when called. Useful for hooking the loop up to GitHub webhooks, Jira
-  workflows, etc.
+  `source.name`, and `source.event`. The schema validates these
+  triggers but the operator **does not yet dispatch them** in
+  v0.4.0-alpha — AgentLoops with event triggers reconcile cleanly and
+  surface a `TriggersImplemented: False` status condition explaining
+  why.
+- `webhook` — POST endpoint that fires the loop when called.
+  **Schema-validated but not yet dispatched** in v0.4.0-alpha, same as
+  event triggers.
 
-When a loop fires, the operator creates a fresh TaskGraph (driven by
-`loopPrompt` if set, or by the AgentSpec defaults) and submits it via
-the named `dispatcherRef`. `contextCarryover: true` includes the
-agent's memory state for the new run; `false` starts from scratch.
+When a cron trigger fires, the CronJob runs an image
+(`ghcr.io/karo-dev/loop-trigger:latest`) that is expected to create a
+fresh TaskGraph and submit it via the named `dispatcherRef`. As of
+v0.4.0-alpha that image is not published from this repo — wire up your
+own image, or treat the AgentLoop here as a declarative scaffolding
+exercise.
 
 `concurrencyPolicy` controls what happens if a previous run is still in
 flight: `Allow` (run them in parallel up to `maxConcurrent`), `Forbid`
@@ -292,8 +298,10 @@ reply, and closes/fails the task.
 
 ### Adding an AgentLoop
 
-The same pattern, but autonomous. Apply this AgentLoop to have the
-planner re-design every five minutes:
+Apply this AgentLoop alongside the team. The cron trigger creates a
+Kubernetes CronJob; the event trigger reconciles but emits a
+`TriggersImplemented: False` condition until the operator wires up
+event dispatch.
 
 ```yaml
 ---
@@ -325,10 +333,21 @@ spec:
 ```bash
 kubectl apply -f agent-loop.yaml
 kubectl -n karo-tutorial get agentloop -w
+
+# Confirm the controller's honest report of what it actually fires:
+kubectl -n karo-tutorial describe agentloop planner-loop \
+  | grep -A 3 'TriggersImplemented'
+# → Status: False, Reason: PartialTriggerSupport
+# → Message: ... event(TaskGraph/*/TaskFailed) is a no-op ...
+
+# Confirm the CronJob landed (cron is the only path that's actually
+# dispatched in v0.4.0-alpha):
+kubectl -n karo-tutorial get cronjob -l karo.dev/agentloop=planner-loop
 ```
 
-Disable when you've seen it run a few times — leaving a cron loop on in
-a tutorial namespace will keep building up TaskGraphs:
+Disable when you've seen the loop reconcile and the CronJob land —
+leaving a cron loop on in a tutorial namespace will keep firing the
+loop-trigger image (which 404s in v0.4.0-alpha) on every tick:
 
 ```bash
 kubectl -n karo-tutorial delete agentloop planner-loop
@@ -338,9 +357,11 @@ kubectl -n karo-tutorial delete agentloop planner-loop
 
 - `kubectl -n karo-tutorial get taskgraph approve-design` ends at
   `STATUS=Completed` once the approval is in.
-- `kubectl -n karo-tutorial get agentloop planner-loop -o yaml` shows
-  `status.lastRunAt` advancing every 5 minutes and `status.nextRunAt`
-  pointing at the next tick.
+- `kubectl -n karo-tutorial describe agentloop planner-loop` shows a
+  `ScheduleValid: True` condition and a `TriggersImplemented` condition
+  that's True only if every declared trigger is cron.
+- The CronJob created for the cron trigger appears under
+  `kubectl get cronjob -n karo-tutorial`.
 - If you pointed at webhook.site (path A), you can see the JSON payload
   KARO posted when the approval task fired.
 
@@ -356,17 +377,20 @@ the team's `policyRef` chain — see the spec on team channel scoping).
 For path A you have to patch the status yourself; there's no inbound
 parser for a webhook channel.
 
-### AgentLoop fires but no TaskGraph appears
+### AgentLoop fires (cron tick happens) but no TaskGraph appears
+
+In v0.4.0-alpha the cron CronJob runs an image
+`ghcr.io/karo-dev/loop-trigger:latest` that is not built by this repo.
+You'll see the CronJob's pod going into `ImagePullBackOff`:
 
 ```bash
-kubectl describe agentloop planner-loop -n karo-tutorial
-kubectl logs -n karo-system -l app.kubernetes.io/name=karo-operator | grep loop | tail -30
+kubectl get pods -n karo-tutorial -l karo.dev/agentloop=planner-loop
 ```
 
-Common cause: the Dispatcher's `taskGraphSelector` doesn't include the
-labels the loop adds to its synthesised TaskGraphs. Loops copy the
-AgentSpec's labels, same as `karo say` — keep `team: tutorial` on the
-planner's AgentSpec.
+Until a real loop-trigger image is wired, the AgentLoop demo here is
+declarative scaffolding only — it surfaces the right resources but
+doesn't synthesize TaskGraphs. Track the loop's
+`TriggersImplemented` condition (see step "Adding an AgentLoop").
 
 ### `requireSandboxForExecute` blocks a tool call
 

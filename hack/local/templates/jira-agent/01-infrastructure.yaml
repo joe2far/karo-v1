@@ -25,7 +25,7 @@ metadata:
 spec:
   backend:
     type: inmemory
-  scope: agent
+  scope: agent-local
   retentionDays: 30
   maxMemories: 1000
   categories:
