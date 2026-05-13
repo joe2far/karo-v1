@@ -1,7 +1,7 @@
 # 01 — Your first agent
 
 Goal: stand up a single agent that picks up tasks you send with
-`karo say`. By the end you'll have seen every CRD that's on the critical
+`karo sling`. By the end you'll have seen every CRD that's on the critical
 path of "run one task on one agent".
 
 ## What you'll build
@@ -26,7 +26,7 @@ path of "run one task on one agent".
    │                                                            │
    └────────────────────────────────────────────────────────────┘
 
-   $ karo say karo-tutorial/greeter-agent "Say hi"
+   $ karo sling karo-tutorial/greeter-agent "Say hi"
      └─► TaskGraph (label: team=tutorial)
          └─► Dispatcher matches selector, routes 'impl'
              └─► Mailbox: TaskAssigned message
@@ -57,7 +57,7 @@ Five CRDs do all the work:
   message queue between the operator and the agent pod. The agent's
   harness polls it; the Dispatcher writes to it.
 
-There's a sixth involved indirectly: **TaskGraph**. `karo say` is
+There's a sixth involved indirectly: **TaskGraph**. `karo sling` is
 shorthand for "create a one-task TaskGraph and let the Dispatcher route
 it". Tutorial 03 covers multi-task graphs.
 
@@ -227,7 +227,7 @@ What to look for:
 ### 5. Send your first task
 
 ```bash
-karo say karo-tutorial/greeter-agent "Introduce yourself in one paragraph"
+karo sling karo-tutorial/greeter-agent "Introduce yourself in one paragraph"
 ```
 
 Under the covers, this:
@@ -235,7 +235,7 @@ Under the covers, this:
 1. Looks up the `greeter-agent` AgentSpec and copies its labels onto a
    new TaskGraph (so `team: tutorial` ends up on the graph).
 2. Picks the only Dispatcher in the namespace.
-3. Submits a TaskGraph called `karo-say-greeter-agent-<timestamp>` with
+3. Submits a TaskGraph called `karo-sling-greeter-agent-<timestamp>` with
    one task of `type: impl`.
 
 The Dispatcher matches the label, routes the `impl` task to
@@ -268,7 +268,7 @@ result, then ACK the message. The AgentInstance scales back to 0 after
 Pass criteria:
 
 - `kubectl -n karo-tutorial get taskgraph` shows the most recent
-  `karo-say-…` graph with `STATUS=Completed`.
+  `karo-sling-…` graph with `STATUS=Completed`.
 - The mailbox went non-zero then back to zero:
   ```
   karo mailbox karo-tutorial greeter-agent
@@ -290,11 +290,11 @@ Common causes:
 
 - **Label mismatch.** Your AgentSpec needs `team: tutorial` for the
   Dispatcher's `taskGraphSelector: matchLabels: {team: tutorial}` to
-  match. `karo say` copies the AgentSpec's labels onto the TaskGraph; if
+  match. `karo sling` copies the AgentSpec's labels onto the TaskGraph; if
   they don't match the selector, the Dispatcher never picks it up.
 - **Capability mismatch.** The task we send is `type: impl`. The
   AgentSpec must have a capability with `name: impl`. (Change task type
-  with `karo say … --type review`, but then you need a `review`
+  with `karo sling … --type review`, but then you need a `review`
   capability too.)
 - **Mailbox missing.** If the AgentTeam controller couldn't create the
   mailbox, `karo list` won't show one. `kubectl describe agentteam
@@ -319,9 +319,9 @@ kubectl -n karo-tutorial create secret generic anthropic-api-key \
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-The next `karo say` will pick up the new key.
+The next `karo sling` will pick up the new key.
 
-### `karo say` complains "no Dispatcher in namespace"
+### `karo sling` complains "no Dispatcher in namespace"
 
 You only have a Dispatcher once tutorial step 3 has applied
 successfully. Re-check `kubectl get dispatcher -n karo-tutorial`.

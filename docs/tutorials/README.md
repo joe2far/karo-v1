@@ -33,7 +33,7 @@ Everything else (cert-manager, the operator, the agent harness image, the
 | #  | Tutorial | What you'll learn |
 |----|----------|-------------------|
 | 00 | [Install KARO locally](./00-install-karo-locally.md) | Bring up a kind cluster, install the operator, put the `karo` CLI on your PATH, verify the install. |
-| 01 | [Your first agent](./01-your-first-agent.md) | Build a single-agent setup from scratch: `ModelConfig`, `AgentSpec`, `AgentTeam`, `Dispatcher`. Send your first task with `karo say`. |
+| 01 | [Your first agent](./01-your-first-agent.md) | Build a single-agent setup from scratch: `ModelConfig`, `AgentSpec`, `AgentTeam`, `Dispatcher`. Send your first task with `karo sling`. |
 | 02 | [Teams and capability routing](./02-teams-and-capability-routing.md) | Add a second agent. Route `design` tasks to a planner and `impl` tasks to a coder using `Dispatcher.capabilityRoutes`. |
 | 03 | [TaskGraphs, dependencies, and eval gates](./03-taskgraphs-and-eval-gates.md) | Define a real DAG: a `design` task that an `impl` task depends on, with an `EvalSuite` gate that holds the work back until quality criteria pass. |
 | 04 | [Memory, tools, and policy](./04-memory-tools-and-policy.md) | Give agents persistent memory (`MemoryStore`), MCP tools (`ToolSet`), and guardrails (`AgentPolicy` — model allowlists, loop limits, audit). |
@@ -68,7 +68,7 @@ These tutorials lean heavily on a small CLI shipped with the repo:
 ./hack/local/karo list                              # what's running
 ./hack/local/karo agents [<ns>]                     # AgentSpecs
 ./hack/local/karo mailbox [<ns>] [<agent>]          # pending message counts
-./hack/local/karo say  <ns>/<agent> "<task>"        # dispatch a one-task TaskGraph
+./hack/local/karo sling <ns>/<agent> "<task>"       # dispatch a one-task TaskGraph
 ./hack/local/karo logs <ns>/<agent>                 # tail the agent's pod
 ./hack/local/karo describe <ns>/<agent>             # AgentInstance + pod detail
 ```

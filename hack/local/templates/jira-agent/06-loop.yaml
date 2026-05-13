@@ -2,7 +2,7 @@
 # AgentLoop — autonomous schedule for the Jira agent.
 #
 # Disabled by default: the cron trigger is commented out so the agent only runs
-# when you `hack/local/karo say` it. Uncomment the schedule once you're happy
+# when you `hack/local/karo sling` it. Uncomment the schedule once you're happy
 # with the agent's behaviour.
 apiVersion: karo.dev/v1alpha1
 kind: AgentLoop

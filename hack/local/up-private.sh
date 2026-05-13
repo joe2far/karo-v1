@@ -130,7 +130,7 @@ Inspect:
   hack/local/karo logs <namespace>/<agent-spec-or-instance>
 
 Send a task to an agent:
-  hack/local/karo say <namespace>/<agent-spec> "Triage JIRA-1234"
+  hack/local/karo sling <namespace>/<agent-spec> "Triage JIRA-1234"
 
 Tear everything down:
   hack/local/down.sh

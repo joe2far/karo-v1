@@ -34,7 +34,7 @@ KARO is a Kubernetes operator. Installing it means:
    CRDs, the operator Deployment, and its RBAC.
 4. The **`karo` CLI** (`hack/local/karo`) — a thin wrapper around
    `kubectl` that knows how to list KARO-managed namespaces, peek at
-   mailboxes, dispatch ad-hoc tasks (`karo say`), and tail agent logs.
+   mailboxes, dispatch ad-hoc tasks (`karo sling`), and tail agent logs.
 
 You can do all of this by hand, but `make local-up` handles steps 1–3 in
 one shot.
@@ -196,4 +196,4 @@ kubectl describe certificate -n karo-system karo-webhook-cert
 
 [Tutorial 01 — Your first agent](./01-your-first-agent.md). You'll build
 the smallest possible KARO setup: one `AgentSpec`, one `Dispatcher`, one
-`AgentTeam`, then dispatch a task with `karo say` and watch it land.
+`AgentTeam`, then dispatch a task with `karo sling` and watch it land.
