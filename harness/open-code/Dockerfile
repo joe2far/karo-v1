@@ -2,7 +2,7 @@
 # OpenCode is a terminal-native AI coding agent from SST (Apache-2.0)
 # https://github.com/sst/opencode
 
-FROM node:22-slim
+FROM node:24-slim
 
 # Install OpenCode CLI (published as opencode-ai on npm)
 RUN npm install -g opencode-ai

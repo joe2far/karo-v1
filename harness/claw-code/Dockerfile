@@ -4,7 +4,10 @@
 
 # --- Build stage: compile the `claw` binary from source ---
 # The upstream workspace uses Rust edition 2021, so stable is sufficient.
-FROM rust:slim AS builder
+# Pin to the trixie variant explicitly so the builder's libssl/glibc match
+# the runtime stage below (bookworm's libssl3 was renamed to libssl3t64 in
+# trixie, and a mismatched runtime fails at dynamic-link time).
+FROM rust:slim-trixie AS builder
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends git pkg-config libssl-dev && \
@@ -18,7 +21,7 @@ RUN cargo build --release --package rusty-claude-cli --bin claw && \
     cp target/release/claw /usr/local/bin/claw
 
 # --- Runtime stage ---
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
