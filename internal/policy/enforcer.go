@@ -97,7 +97,7 @@ func (pc *PolicyCompiler) CompileAndPublish(ctx context.Context, agentSpec *karo
 	compiled := pc.compile(policy)
 
 	// Validate deny patterns are valid regexes.
-	var validPatterns []string
+	validPatterns := make([]string, 0, len(compiled.DenyPatterns))
 	for _, p := range compiled.DenyPatterns {
 		if _, err := regexp.Compile(p); err != nil {
 			logger.Info("invalid deny pattern in policy, skipping", "pattern", p, "error", err)

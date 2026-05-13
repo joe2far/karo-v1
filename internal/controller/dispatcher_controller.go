@@ -108,7 +108,7 @@ func (r *DispatcherReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			}
 
 			// Route by capability mode: match task.Type to capabilityRoutes.
-			agentSpecName, skillPrompt := r.routeTask(&dispatcher, task)
+			agentSpecName := r.routeTask(&dispatcher, task)
 			if agentSpecName == "" {
 				logger.Info("no route found for task", "taskID", taskID, "taskType", task.Type)
 				continue
@@ -123,6 +123,7 @@ func (r *DispatcherReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			}
 
 			// Resolve SkillPrompt from AgentSpec capabilities for the matched task type.
+			var skillPrompt string
 			for _, cap := range agentSpec.Spec.Capabilities {
 				if cap.Name == string(task.Type) && cap.SkillPrompt != nil && cap.SkillPrompt.Inline != "" {
 					skillPrompt = cap.SkillPrompt.Inline
@@ -194,31 +195,30 @@ func (r *DispatcherReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 }
 
 // routeTask finds the AgentSpec name for a task based on capability routing.
-// It also resolves the SkillPrompt from the matched AgentSpec capability.
-func (r *DispatcherReconciler) routeTask(dispatcher *karov1alpha1.Dispatcher, task karov1alpha1.Task) (string, string) {
+func (r *DispatcherReconciler) routeTask(dispatcher *karov1alpha1.Dispatcher, task karov1alpha1.Task) string {
 	switch dispatcher.Spec.Mode {
 	case karov1alpha1.DispatchModeCapability:
 		for _, route := range dispatcher.Spec.CapabilityRoutes {
 			if route.Capability == string(task.Type) {
-				return route.AgentSpecRef.Name, ""
+				return route.AgentSpecRef.Name
 			}
 		}
 		if dispatcher.Spec.FallbackAgentSpecRef != nil {
-			return dispatcher.Spec.FallbackAgentSpecRef.Name, ""
+			return dispatcher.Spec.FallbackAgentSpecRef.Name
 		}
 	case karov1alpha1.DispatchModeRoundRobin:
 		if len(dispatcher.Spec.CapabilityRoutes) > 0 {
-			return dispatcher.Spec.CapabilityRoutes[0].AgentSpecRef.Name, ""
+			return dispatcher.Spec.CapabilityRoutes[0].AgentSpecRef.Name
 		}
 		if dispatcher.Spec.FallbackAgentSpecRef != nil {
-			return dispatcher.Spec.FallbackAgentSpecRef.Name, ""
+			return dispatcher.Spec.FallbackAgentSpecRef.Name
 		}
 	default:
 		if dispatcher.Spec.FallbackAgentSpecRef != nil {
-			return dispatcher.Spec.FallbackAgentSpecRef.Name, ""
+			return dispatcher.Spec.FallbackAgentSpecRef.Name
 		}
 	}
-	return "", ""
+	return ""
 }
 
 // ensureAgentInstance creates an AgentInstance if no idle instance exists
