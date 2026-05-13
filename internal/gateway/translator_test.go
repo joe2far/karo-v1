@@ -73,7 +73,7 @@ func TestEnsureModelConfigResources_AnthropicWiresAuthSecretRef(t *testing.T) {
 		t.Errorf("endpoint: got %q want %q", endpoint, wantEndpoint)
 	}
 
-	backend := getUnstructured(t, tr, AgentgatewayBackendGVK(), BackendNameForModel(mc), testNS)
+	backend := getUnstructured(t, tr, AgentgatewayBackendGVK(), BackendNameForModel(mc))
 	provider, _, _ := unstructured.NestedMap(backend.Object, "spec", "ai", "provider", "anthropic")
 	if provider["model"] != "claude-sonnet-4-20250514" {
 		t.Errorf("anthropic model: got %v", provider["model"])
@@ -94,7 +94,7 @@ func TestEnsureModelConfigResources_AnthropicWiresAuthSecretRef(t *testing.T) {
 	}
 
 	// HTTPRoute attaches to the right Gateway at the right path prefix.
-	route := getUnstructured(t, tr, HTTPRouteGVK(), RouteNameForModel(mc), testNS)
+	route := getUnstructured(t, tr, HTTPRouteGVK(), RouteNameForModel(mc))
 	parents, _, _ := unstructured.NestedSlice(route.Object, "spec", "parentRefs")
 	if len(parents) != 1 {
 		t.Fatalf("parentRefs: got %d", len(parents))
@@ -116,7 +116,7 @@ func TestEnsureModelConfigResources_Bedrock(t *testing.T) {
 	if _, err := tr.EnsureModelConfigResources(context.Background(), mc); err != nil {
 		t.Fatalf("ensure: %v", err)
 	}
-	backend := getUnstructured(t, tr, AgentgatewayBackendGVK(), BackendNameForModel(mc), testNS)
+	backend := getUnstructured(t, tr, AgentgatewayBackendGVK(), BackendNameForModel(mc))
 	provider, _, _ := unstructured.NestedMap(backend.Object, "spec", "ai", "provider", "bedrock")
 	if provider["region"] != "us-east-1" {
 		t.Errorf("bedrock region: got %v", provider["region"])
@@ -145,7 +145,7 @@ func TestEnsureModelConfigResources_Vertex(t *testing.T) {
 	if _, err := tr.EnsureModelConfigResources(context.Background(), mc); err != nil {
 		t.Fatalf("ensure: %v", err)
 	}
-	backend := getUnstructured(t, tr, AgentgatewayBackendGVK(), BackendNameForModel(mc), testNS)
+	backend := getUnstructured(t, tr, AgentgatewayBackendGVK(), BackendNameForModel(mc))
 	provider, _, _ := unstructured.NestedMap(backend.Object, "spec", "ai", "provider", "vertexai")
 	if provider["project"] != "my-gcp-project" {
 		t.Errorf("vertex project: got %v", provider["project"])
@@ -216,7 +216,7 @@ func TestEnsureToolSetResources_PrunesOrphans(t *testing.T) {
 
 	// Desired backends exist.
 	for _, tool := range ts.Spec.Tools {
-		getUnstructured(t, tr, AgentgatewayBackendGVK(), BackendNameForTool(ts, tool.Name), testNS)
+		getUnstructured(t, tr, AgentgatewayBackendGVK(), BackendNameForTool(ts, tool.Name))
 	}
 }
 
@@ -268,9 +268,9 @@ func TestCleanupModelConfigResources_RemovesBackendAndRoute(t *testing.T) {
 // helpers
 // -----------------------------------------------------------------------------
 
-func getUnstructured(t *testing.T, tr *Translator, gvk schema.GroupVersionKind, name, namespace string) *unstructured.Unstructured {
+func getUnstructured(t *testing.T, tr *Translator, gvk schema.GroupVersionKind, name string) *unstructured.Unstructured {
 	t.Helper()
-	obj, err := getUnstructuredOrErr(tr, gvk, name, namespace)
+	obj, err := getUnstructuredOrErr(tr, gvk, name, testNS)
 	if err != nil {
 		t.Fatalf("get %s/%s: %v", gvk.Kind, name, err)
 	}

@@ -231,7 +231,7 @@ func (pm *PolicyManager) ensureStandardPolicy(ctx context.Context, sandbox *karo
 	})
 
 	// Resolve allowed domains to IPs (fallback for standard NetworkPolicy).
-	var ipBlocks []networkingv1.NetworkPolicyPeer
+	ipBlocks := make([]networkingv1.NetworkPolicyPeer, 0, len(sandbox.Spec.NetworkPolicy.AllowedDomains))
 	for _, domain := range sandbox.Spec.NetworkPolicy.AllowedDomains {
 		ips, err := net.LookupHost(domain)
 		if err != nil {

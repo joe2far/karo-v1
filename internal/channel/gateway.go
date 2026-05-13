@@ -67,7 +67,7 @@ func (gm *GatewayManager) EnsureGateway(ctx context.Context, channel *karov1alph
 	}
 
 	// Ensure Service.
-	if err := gm.ensureService(ctx, channel, svcName, deployName); err != nil {
+	if err := gm.ensureService(ctx, channel, svcName); err != nil {
 		logger.Error(err, "failed to ensure gateway service")
 		return err
 	}
@@ -202,7 +202,7 @@ func (gm *GatewayManager) ensureDeployment(ctx context.Context, channel *karov1a
 	return gm.client.Update(ctx, &existing)
 }
 
-func (gm *GatewayManager) ensureService(ctx context.Context, channel *karov1alpha1.AgentChannel, svcName, deployName string) error {
+func (gm *GatewayManager) ensureService(ctx context.Context, channel *karov1alpha1.AgentChannel, svcName string) error {
 	labels := map[string]string{
 		"karo.dev/component":     "channel-gateway",
 		"karo.dev/agent-channel": channel.Name,

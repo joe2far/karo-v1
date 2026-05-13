@@ -97,13 +97,13 @@ func (r *AgentInstanceReconciler) handleOnDemandStart(ctx context.Context, insta
 }
 
 // handleContextExhaustion checks and handles context token exhaustion
-func (r *AgentInstanceReconciler) handleContextExhaustion(ctx context.Context, instance *karov1alpha1.AgentInstance, agentSpec *karov1alpha1.AgentSpec, existingPod *corev1.Pod, podExists bool) error {
+func (r *AgentInstanceReconciler) handleContextExhaustion(ctx context.Context, instance *karov1alpha1.AgentInstance, agentSpec *karov1alpha1.AgentSpec, existingPod *corev1.Pod, podExists bool) {
 	logger := log.FromContext(ctx)
 	if instance.Status.Phase != karov1alpha1.AgentInstancePhaseRunning {
-		return nil
+		return
 	}
 	if agentSpec.Spec.MaxContextTokens <= 0 || instance.Status.ContextTokensUsed < agentSpec.Spec.MaxContextTokens {
-		return nil
+		return
 	}
 
 	switch agentSpec.Spec.OnContextExhaustion {
@@ -126,10 +126,10 @@ func (r *AgentInstanceReconciler) handleContextExhaustion(ctx context.Context, i
 			}
 		}
 		instance.Status.ContextTokensUsed = 0
+		instance.Status.PodRef = nil
 		instance.Status.Phase = karov1alpha1.AgentInstancePhasePending
 		r.Recorder.Event(instance, corev1.EventTypeWarning, "ContextExhausted", "Context tokens exhausted, restarting agent")
 	}
-	return nil
 }
 
 // handleHibernation checks if an idle agent should be hibernated
@@ -254,57 +254,13 @@ func (r *AgentInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		r.updatePhaseFromPod(&instance, &existingPod)
 
 		// Handle hibernation: if Idle and hibernation policy is set, check idle duration.
-		if instance.Status.Phase == karov1alpha1.AgentInstancePhaseIdle &&
-			instance.Spec.Hibernation.IdleAfter.Duration > 0 &&
-			instance.Status.LastActiveAt != nil {
-			idleDuration := time.Since(instance.Status.LastActiveAt.Time)
-			if idleDuration > instance.Spec.Hibernation.IdleAfter.Duration {
-				// Delete the pod and set phase to Hibernated.
-				if err := r.Delete(ctx, &existingPod); err != nil && !errors.IsNotFound(err) {
-					logger.Error(err, "failed to delete pod for hibernation")
-				} else {
-					instance.Status.Phase = karov1alpha1.AgentInstancePhaseHibernated
-					instance.Status.PodRef = nil
-					r.Recorder.Eventf(&instance, corev1.EventTypeNormal, "Hibernated",
-						"Agent hibernated after %s idle", instance.Spec.Hibernation.IdleAfter.Duration)
-				}
-			}
+		if err := r.handleHibernation(ctx, &instance, &existingPod); err != nil {
+			return ctrl.Result{}, err
 		}
 	}
 
 	// Check context token exhaustion if running.
-	if instance.Status.Phase == karov1alpha1.AgentInstancePhaseRunning &&
-		agentSpec.Spec.MaxContextTokens > 0 &&
-		instance.Status.ContextTokensUsed >= agentSpec.Spec.MaxContextTokens {
-		switch agentSpec.Spec.OnContextExhaustion {
-		case "terminate":
-			instance.Status.Phase = karov1alpha1.AgentInstancePhaseTerminated
-			r.Recorder.Event(&instance, corev1.EventTypeWarning, "ContextExhausted",
-				"Context tokens exhausted, terminating agent")
-		case "checkpoint":
-			// Checkpoint: delete pod and hibernate.
-			if podExists {
-				if err := r.Delete(ctx, &existingPod); err != nil && !errors.IsNotFound(err) {
-					logger.Error(err, "failed to delete pod for checkpoint")
-				}
-			}
-			instance.Status.Phase = karov1alpha1.AgentInstancePhaseHibernated
-			instance.Status.PodRef = nil
-			r.Recorder.Event(&instance, corev1.EventTypeWarning, "ContextExhausted",
-				"Context tokens exhausted, checkpointing agent")
-		default: // "restart"
-			if podExists {
-				if err := r.Delete(ctx, &existingPod); err != nil && !errors.IsNotFound(err) {
-					logger.Error(err, "failed to delete pod for restart")
-				}
-			}
-			instance.Status.Phase = karov1alpha1.AgentInstancePhasePending
-			instance.Status.PodRef = nil
-			instance.Status.ContextTokensUsed = 0
-			r.Recorder.Event(&instance, corev1.EventTypeWarning, "ContextExhausted",
-				"Context tokens exhausted, restarting agent")
-		}
-	}
+	r.handleContextExhaustion(ctx, &instance, &agentSpec, &existingPod, podExists)
 
 	// Set Ready condition
 	readyStatus := metav1.ConditionFalse

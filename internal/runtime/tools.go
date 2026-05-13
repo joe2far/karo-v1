@@ -188,7 +188,7 @@ func (h *ToolHandler) pollMailbox(ctx context.Context, args json.RawMessage) (js
 		return nil, err
 	}
 
-	var messages []karov1alpha1.MailboxMessage
+	messages := make([]karov1alpha1.MailboxMessage, 0, len(mailbox.Status.PendingMessages))
 	for _, msg := range mailbox.Status.PendingMessages {
 		if len(params.MessageTypes) > 0 {
 			found := false
@@ -537,7 +537,7 @@ func (h *ToolHandler) findMemoryStore(ctx context.Context) (*karov1alpha1.Memory
 
 // readMemoriesFromStore reads memories from a MemoryStore's annotations.
 func (h *ToolHandler) readMemoriesFromStore(store *karov1alpha1.MemoryStore, categories []string, query string, limit int) []map[string]interface{} {
-	var memories []map[string]interface{}
+	memories := make([]map[string]interface{}, 0, len(store.Annotations))
 
 	categorySet := make(map[string]bool)
 	for _, c := range categories {
