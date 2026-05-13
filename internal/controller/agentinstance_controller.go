@@ -41,6 +41,11 @@ type EffectiveBindings struct {
 	MemoryRef       string
 	ToolSetRef      string
 	SandboxClassRef string
+
+	// RuntimeClassName is resolved from the referenced SandboxClass at bind
+	// time so buildPod can stamp it onto Pod.Spec.RuntimeClassName. Without
+	// this, gVisor/Kata isolation declared in a SandboxClass would not apply.
+	RuntimeClassName string
 }
 
 // AgentInstanceReconciler reconciles a AgentInstance object
@@ -330,6 +335,15 @@ func (r *AgentInstanceReconciler) resolveEffectiveBindings(ctx context.Context, 
 		bindings.SandboxClassRef = team.Spec.SharedResources.SandboxClassRef.Name
 	}
 
+	if bindings.SandboxClassRef != "" {
+		var sc karov1alpha1.SandboxClass
+		if err := r.Get(ctx, types.NamespacedName{Name: bindings.SandboxClassRef, Namespace: agentSpec.Namespace}, &sc); err == nil {
+			bindings.RuntimeClassName = sc.Spec.RuntimeClassName
+		}
+		// If the SandboxClass is missing we degrade rather than block pod
+		// creation; the SandboxClass controller will surface the gap.
+	}
+
 	return bindings, nil
 }
 
@@ -355,6 +369,12 @@ func (r *AgentInstanceReconciler) buildPod(instance *karov1alpha1.AgentInstance,
 	labels := map[string]string{
 		"karo.dev/agent-instance": instance.Name,
 		"karo.dev/agent-spec":     agentSpec.Name,
+	}
+	// The SandboxClass NetworkPolicy selector matches this label; without
+	// it, egress restrictions declared by SandboxClass would never apply
+	// to the pod.
+	if bindings != nil && bindings.SandboxClassRef != "" {
+		labels["karo.dev/sandbox-class"] = bindings.SandboxClassRef
 	}
 
 	// Build environment variables
@@ -485,6 +505,12 @@ func (r *AgentInstanceReconciler) buildPod(instance *karov1alpha1.AgentInstance,
 			Volumes:        volumes,
 			RestartPolicy:  corev1.RestartPolicyNever,
 		},
+	}
+
+	// Apply SandboxClass-selected pod runtime (e.g. gvisor, kata-containers).
+	if bindings != nil && bindings.RuntimeClassName != "" {
+		runtimeClassName := bindings.RuntimeClassName
+		pod.Spec.RuntimeClassName = &runtimeClassName
 	}
 
 	return pod
