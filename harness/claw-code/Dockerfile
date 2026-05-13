@@ -2,9 +2,9 @@
 # Claw Code is a Rust reimplementation of Claude Code (MIT licensed)
 # https://github.com/ultraworkers/claw-code
 
-# --- Build stage: compile claw-cli from source ---
-# Use nightly Rust for edition2024 support required by claw-code dependencies
-FROM rustlang/rust:nightly-slim AS builder
+# --- Build stage: compile the `claw` binary from source ---
+# The upstream workspace uses Rust edition 2021, so stable is sufficient.
+FROM rust:slim AS builder
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends git pkg-config libssl-dev && \
@@ -14,7 +14,7 @@ WORKDIR /build
 RUN git clone --depth 1 https://github.com/ultraworkers/claw-code.git .
 
 WORKDIR /build/rust
-RUN cargo build --release --package claw-cli && \
+RUN cargo build --release --package rusty-claude-cli --bin claw && \
     cp target/release/claw /usr/local/bin/claw
 
 # --- Runtime stage ---
