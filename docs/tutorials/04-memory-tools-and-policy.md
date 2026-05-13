@@ -12,12 +12,14 @@ We add three resources to the existing tutorial namespace:
    namespace: karo-tutorial
    ┌────────────────────────────────────────────────────────────┐
    │                                                            │
+   │   Redis Deployment + Service     ← NEW (memory backend)    │
+   │                                                            │
    │   MemoryStore: tutorial-memory   ← NEW                     │
-   │     backend: inmemory                                      │
+   │     backend.type: redis                                    │
    │     scope: team                                            │
    │                                                            │
    │   ToolSet: tutorial-tools        ← NEW                     │
-   │     tools: web-search (mcp/sse)                            │
+   │     tools: notes (mcp/streamable-http, advisory)           │
    │                                                            │
    │   AgentPolicy: tutorial-policy   ← NEW                     │
    │     targetSelector: matchLabels {team: tutorial}           │
@@ -166,6 +168,10 @@ spec:
     - review-feedback
 ---
 # ── ToolSet ─────────────────────────────────────────────────────────────
+# Declarative only in v0.4.0-alpha — the operator does NOT launch MCP
+# servers itself, so the endpoint here is a placeholder. Real tools are
+# wired up by deploying their MCP server (see examples/dev-team for the
+# GitHub MCP server pattern) or by mounting an extra-mcp.json ConfigMap.
 apiVersion: karo.dev/v1alpha1
 kind: ToolSet
 metadata:
@@ -175,8 +181,8 @@ spec:
   tools:
     - name: notes
       type: mcp
-      transport: stdio
-      command: ["sh", "-c", "echo 'noop notes server'; sleep infinity"]
+      transport: streamable-http
+      endpoint: "http://placeholder-mcp.karo-tutorial.svc:8080"
       permissions: [read, write]
   policyRef:
     name: tutorial-policy
@@ -230,34 +236,20 @@ kubectl apply -f memory-tools-policy.yaml
 
 ### 2. Wire memory + tools into the existing agents
 
+Use `kubectl patch` so we don't have to wrestle with `kubectl edit`:
+
 ```bash
-kubectl -n karo-tutorial edit agentspec greeter-agent
-kubectl -n karo-tutorial edit agentspec planner-agent
-```
-
-Add to each `spec`:
-
-```yaml
-spec:
-  memoryRef:  { name: tutorial-memory }
-  toolSetRef: { name: tutorial-tools }
+for agent in greeter-agent planner-agent; do
+  kubectl -n karo-tutorial patch agentspec $agent --type=merge -p \
+    '{"spec":{"memoryRef":{"name":"tutorial-memory"},"toolSetRef":{"name":"tutorial-tools"}}}'
+done
 ```
 
 ### 3. Attach the policy to the team
 
 ```bash
-kubectl -n karo-tutorial edit agentteam tutorial-team
-```
-
-Add at the bottom of `spec`:
-
-```yaml
-spec:
-  policyRef: { name: tutorial-policy }
-  sharedResources:
-    modelConfigRef:  { name: claude-sonnet }
-    memoryRef:       { name: tutorial-memory }
-    toolSetRef:      { name: tutorial-tools }
+kubectl -n karo-tutorial patch agentteam tutorial-team --type=merge -p \
+  '{"spec":{"policyRef":{"name":"tutorial-policy"},"sharedResources":{"modelConfigRef":{"name":"claude-sonnet"},"memoryRef":{"name":"tutorial-memory"},"toolSetRef":{"name":"tutorial-tools"}}}}'
 ```
 
 ### 4. Run a task that exercises the new wiring
@@ -268,9 +260,12 @@ karo say karo-tutorial/planner-agent \
   --type design
 ```
 
-The first time the planner runs, memory is empty — that's fine, it
-writes notes for next time (`karo_store_memory` calls show up in the
-log). The second run, memory has content and the planner cites it.
+Whether the agent actually calls `karo_store_memory` /
+`karo_query_memory` on the first run depends on the harness in the
+runtime image — the operator just wires the binding. The point of this
+step is to confirm the bindings *resolve*: the agent pod starts, no
+`Backend not ready` errors appear on the MemoryStore status, and the
+ToolSet shows up in the pod's mounted `.mcp.json`.
 
 Watch the policy in action:
 
@@ -293,13 +288,13 @@ spec:
   provider: vertex
   name: gemini-1.5-pro
   vertex:
-    projectId: my-project
+    project: my-project
     location: us-central1
 ```
 
 ```bash
 kubectl apply -f vertex-modelconfig.yaml
-# Resource created, but…
+# Resource created — the schema allows the provider, the policy doesn't.
 
 # Now point an agent at it:
 kubectl -n karo-tutorial patch agentspec greeter-agent \
@@ -307,9 +302,19 @@ kubectl -n karo-tutorial patch agentspec greeter-agent \
   -p '{"spec":{"modelConfigRef":{"name":"vertex-rejected"}}}'
 ```
 
-You should see the policy controller mark the AgentSpec as
-`PolicyViolation` and the operator log warn that `vertex` isn't on
-`allowedProviders`. Revert with:
+The patch succeeds, but on the next reconcile the policy enforcer
+flags the AgentSpec because `vertex` isn't on `allowedProviders`. You
+should see the AgentSpec's status condition flip to a non-Ready phase
+and the operator log a policy decision:
+
+```bash
+kubectl -n karo-tutorial get agentspec greeter-agent \
+  -o jsonpath='{.status.phase}{"\n"}'
+kubectl logs -n karo-system -l app.kubernetes.io/name=karo-operator \
+  | grep -i policy | tail -5
+```
+
+Revert with:
 
 ```bash
 kubectl -n karo-tutorial patch agentspec greeter-agent \
@@ -319,14 +324,18 @@ kubectl -n karo-tutorial patch agentspec greeter-agent \
 
 ## Verify
 
-- `karo describe karo-tutorial/planner-agent` shows the AgentSpec
-  referencing both `memoryRef` and `toolSetRef`.
-- The agent pod has `.mcp.json` rendered with the `notes` tool entry
-  (peek with `kubectl exec` into the pod and `cat
-  /workspace/.mcp.json`).
-- The operator log contains `policy.compliant=true` decisions for the
-  greeter and planner, and `policy.compliant=false` for the
-  vertex-rejected attempt.
+- ```
+  kubectl -n karo-tutorial get agentspec greeter-agent -o yaml | grep -E 'memoryRef|toolSetRef'
+  ```
+  prints both refs.
+- ```
+  kubectl -n karo-tutorial get memorystore tutorial-memory \
+    -o jsonpath='{.status.phase}{"\n"}'
+  ```
+  prints `Ready`.
+- The operator log shows the policy enforcer evaluating the
+  greeter/planner under `tutorial-policy`, and a non-compliant decision
+  once the greeter was pointed at the vertex ModelConfig.
 
 ## Troubleshooting
 

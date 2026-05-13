@@ -123,24 +123,20 @@ kubectl apply -f planner-agent.yaml
 
 ### 2. Add the planner to the team
 
-Edit the existing `AgentTeam`:
+Patch the existing `AgentTeam` to include both members:
 
 ```bash
-kubectl -n karo-tutorial edit agentteam tutorial-team
+kubectl -n karo-tutorial patch agentteam tutorial-team --type=merge -p '{
+  "spec": {
+    "agents": [
+      {"agentSpecRef": {"name": "greeter-agent"}, "role": "executor"},
+      {"agentSpecRef": {"name": "planner-agent"}, "role": "orchestrator"}
+    ]
+  }
+}'
 ```
 
-Replace the `spec.agents` block with both members:
-
-```yaml
-spec:
-  agents:
-    - agentSpecRef: { name: greeter-agent }
-      role: executor
-    - agentSpecRef: { name: planner-agent }
-      role: orchestrator
-```
-
-Save. The AgentTeam controller reconciles and creates a second mailbox:
+The AgentTeam controller reconciles and creates a second mailbox:
 `tutorial-team-planner-agent-mailbox`. Verify:
 
 ```bash
@@ -151,24 +147,16 @@ kubectl -n karo-tutorial get agentmailbox
 
 ### 3. Add a capability route for `design`
 
-Edit the Dispatcher:
-
 ```bash
-kubectl -n karo-tutorial edit dispatcher tutorial-router
+kubectl -n karo-tutorial patch dispatcher tutorial-router --type=merge -p '{
+  "spec": {
+    "capabilityRoutes": [
+      {"capability": "design", "agentSpecRef": {"name": "planner-agent"}},
+      {"capability": "impl",   "agentSpecRef": {"name": "greeter-agent"}}
+    ]
+  }
+}'
 ```
-
-Replace `spec.capabilityRoutes` with:
-
-```yaml
-spec:
-  capabilityRoutes:
-    - capability: design
-      agentSpecRef: { name: planner-agent }
-    - capability: impl
-      agentSpecRef: { name: greeter-agent }
-```
-
-(Or `kubectl patch` it — but `edit` is the most readable for a tutorial.)
 
 ### 4. Dispatch a `design` task
 

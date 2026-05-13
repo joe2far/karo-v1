@@ -209,24 +209,35 @@ kubectl -n karo-tutorial get taskgraph approve-design -w
 ```
 
 - `design` runs on the planner, closes.
-- `approve` enters `Open`, the channel controller posts to your webhook
-  URL (visit webhook.site to see the POST payload).
+- `approve` enters `Open`, then the channel controller flips it to
+  `AwaitingApproval`, sets `assignedTo: channel:tutorial-webhook`, and
+  POSTs the approval prompt to your webhook URL (visit webhook.site to
+  see the payload).
 - `impl` is `Blocked` on `approve`.
+
+You can confirm the intermediate state with:
+
+```bash
+kubectl -n karo-tutorial get taskgraph approve-design \
+  -o jsonpath='{.status.taskStatuses.approve.phase}{"\n"}'
+# → AwaitingApproval
+```
 
 #### 4. Approve manually (simulating the human reply)
 
-For the webhook channel, the operator can't read a reply. Patch the
-status to simulate one:
+For the webhook channel there's no inbound parser, so we close the
+approval by patching the task's phase to `Closed`:
 
 ```bash
 kubectl -n karo-tutorial patch taskgraph approve-design \
   --subresource=status --type=merge \
-  -p '{"status":{"taskStatuses":{"approve":{"phase":"Closed","resolution":"approved"}}}}'
+  -p '{"status":{"taskStatuses":{"approve":{"phase":"Closed"}}}}'
 ```
 
-(In a real deployment, the channel does this automatically when the
-human types `approve`. We're shortcutting because there's no inbound
-channel.)
+(In a Slack / Telegram / Discord setup, the channel does this
+automatically when the human types `approve`. The webhook platform
+delivers outbound notifications but doesn't ship an inbound parser —
+that's the tradeoff for the simplest setup.)
 
 `impl` should now move from `Blocked` → `Open` → `Closed`.
 
@@ -328,7 +339,8 @@ kubectl -n karo-tutorial delete agentloop planner-loop
 - `kubectl -n karo-tutorial get taskgraph approve-design` ends at
   `STATUS=Completed` once the approval is in.
 - `kubectl -n karo-tutorial get agentloop planner-loop -o yaml` shows
-  `status.lastTriggeredAt` advancing every 5 minutes (path B).
+  `status.lastRunAt` advancing every 5 minutes and `status.nextRunAt`
+  pointing at the next tick.
 - If you pointed at webhook.site (path A), you can see the JSON payload
   KARO posted when the approval task fired.
 

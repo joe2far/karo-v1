@@ -189,9 +189,13 @@ watch -n 2 'kubectl -n karo-tutorial get taskgraph url-shortener-spike \
 You should see something like:
 
 ```
-design  Open → Dispatched → InProgress → EvalPending → Closed
-impl                                                    Open → Dispatched → InProgress → Closed
+design  Open    → Dispatched → InProgress → EvalPending → Closed
+impl    Blocked → Open → Dispatched → InProgress → Closed
 ```
+
+Per-task phases are: `Open | Blocked | Dispatched | InProgress |
+EvalPending | AwaitingApproval | Closed | Failed`. Tasks with unresolved
+deps start at `Blocked` and flip to `Open` when the deps close.
 
 If the planner's output doesn't contain both "Problem" and
 "Trade-off" (case-sensitive substring), the gate fails and `design`
@@ -213,8 +217,8 @@ karo logs karo-tutorial/greeter-agent      # once impl is dispatched
 - `kubectl -n karo-tutorial get taskgraph url-shortener-spike -o yaml`
   shows `status.phase: Completed`, `status.completionPercent: 100`, and
   every entry in `status.taskStatuses` at `Closed`.
-- The eval gate ran: `status.taskStatuses.design.evalRuns[]` is
-  populated with a pass/fail per case.
+- The eval gate ran: `status.taskStatuses.design.evalResult.passed` is
+  `true` with a `passRate` of `1.0`.
 - Re-running `kubectl apply -f taskgraph.yaml` is a no-op — the spec is
   unchanged, status is preserved.
 
@@ -231,7 +235,7 @@ the `contains: "Problem"` assertion fails. Either:
 
 ```bash
 kubectl -n karo-tutorial get taskgraph url-shortener-spike \
-  -o jsonpath='{.status.taskStatuses.design.evalRuns}' | jq
+  -o jsonpath='{.status.taskStatuses.design.evalResult}' | jq
 ```
 
 ### `impl` is stuck `Blocked`
