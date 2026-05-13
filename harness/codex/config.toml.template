@@ -1,0 +1,19 @@
+# Codex CLI configuration for KARO agent pods.
+# Codex reads its config from ~/.codex/config.toml. MCP servers are
+# declared as `[mcp_servers.<name>]` tables with a `command`, optional
+# `args`, and an `env` sub-table.
+#
+# Environment variables (${KARO_*}) are rendered by envsubst in the
+# bootstrap script before Codex starts, so the operator-injected pod
+# identity (namespace / instance / spec / mailbox) is baked into the
+# rendered config rather than read from the parent shell at runtime.
+
+[mcp_servers.agent-runtime-mcp]
+command = "/usr/local/bin/agent-runtime-mcp"
+args = []
+
+[mcp_servers.agent-runtime-mcp.env]
+KARO_NAMESPACE = "${KARO_NAMESPACE}"
+KARO_AGENT_INSTANCE = "${KARO_AGENT_INSTANCE}"
+KARO_AGENT_SPEC = "${KARO_AGENT_SPEC}"
+KARO_MAILBOX = "${KARO_MAILBOX}"
