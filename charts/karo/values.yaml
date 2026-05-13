@@ -5,6 +5,15 @@ image:
   tag: "0.4.0-alpha"
   pullPolicy: IfNotPresent
 
+# Images the operator stamps onto resources it creates: the per-pod
+# agent-runtime-mcp sidecar, the per-AgentChannel gateway Deployment, and
+# the AgentLoop cron-trigger Job. Override (e.g. --set
+# images.agentRuntimeMCP=ghcr.io/your-org/...) for a private registry.
+images:
+  agentRuntimeMCP: ghcr.io/joe2far/karo-agent-runtime-mcp:0.4.0-alpha
+  channelGateway: ghcr.io/joe2far/karo-channel-gateway:0.4.0-alpha
+  loopTrigger: ghcr.io/joe2far/karo-loop-trigger:0.4.0-alpha
+
 installCRDs: true
 
 webhook:

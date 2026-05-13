@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -32,10 +33,21 @@ import (
 )
 
 const (
-	gatewayImage       = "ghcr.io/karo-dev/karo-channel-gateway:latest"
-	gatewayPort        = 8443
-	gatewayMetricsPort = 9090
+	envChannelGatewayImage    = "KARO_CHANNEL_GATEWAY_IMAGE"
+	defaultChannelGatewayImg  = "ghcr.io/joe2far/karo-channel-gateway:0.4.0-alpha"
+	gatewayPort               = 8443
+	gatewayMetricsPort        = 9090
 )
+
+// gatewayImage returns the image to use for per-AgentChannel gateway
+// Deployments. Overridable via the KARO_CHANNEL_GATEWAY_IMAGE env var on the
+// operator deployment so the Helm chart can drive it from values.yaml.
+func gatewayImage() string {
+	if v := os.Getenv(envChannelGatewayImage); v != "" {
+		return v
+	}
+	return defaultChannelGatewayImg
+}
 
 // GatewayManager manages the lifecycle of channel gateway Deployments and Services.
 type GatewayManager struct {
@@ -147,7 +159,7 @@ func (gm *GatewayManager) ensureDeployment(ctx context.Context, channel *karov1a
 					Containers: []corev1.Container{
 						{
 							Name:  "gateway",
-							Image: gatewayImage,
+							Image: gatewayImage(),
 							Ports: []corev1.ContainerPort{
 								{Name: "webhook", ContainerPort: int32(gatewayPort), Protocol: corev1.ProtocolTCP},
 								{Name: "metrics", ContainerPort: int32(gatewayMetricsPort), Protocol: corev1.ProtocolTCP},

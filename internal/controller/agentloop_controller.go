@@ -220,7 +220,7 @@ func (r *AgentLoopReconciler) ensureCronJob(ctx context.Context, loop *karov1alp
 							Containers: []corev1.Container{
 								{
 									Name:  "loop-trigger",
-									Image: "ghcr.io/karo-dev/loop-trigger:latest",
+									Image: LoopTriggerImage(),
 									Env: []corev1.EnvVar{
 										{Name: "KARO_AGENTLOOP", Value: loop.Name},
 										{Name: "KARO_NAMESPACE", Value: loop.Namespace},

@@ -410,7 +410,7 @@ func (r *AgentInstanceReconciler) buildPod(instance *karov1alpha1.AgentInstance,
 	mailboxName := fmt.Sprintf("%s-mailbox", agentSpec.Name)
 	sidecar := corev1.Container{
 		Name:  "agent-runtime-mcp",
-		Image: "ghcr.io/karo-dev/agent-runtime-mcp:latest",
+		Image: AgentRuntimeMCPImage(),
 		Ports: []corev1.ContainerPort{
 			{Name: "debug", ContainerPort: 9091, Protocol: corev1.ProtocolTCP},
 		},

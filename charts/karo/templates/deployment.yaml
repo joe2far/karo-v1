@@ -36,6 +36,13 @@ spec:
             {{- if .Values.webhook.enabled }}
             - --webhook-port=9443
             {{- end }}
+          env:
+            - name: KARO_AGENT_RUNTIME_MCP_IMAGE
+              value: "{{ .Values.images.agentRuntimeMCP }}"
+            - name: KARO_CHANNEL_GATEWAY_IMAGE
+              value: "{{ .Values.images.channelGateway }}"
+            - name: KARO_LOOP_TRIGGER_IMAGE
+              value: "{{ .Values.images.loopTrigger }}"
           ports:
             {{- if .Values.metrics.enabled }}
             - name: metrics

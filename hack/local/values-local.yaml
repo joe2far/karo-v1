@@ -23,6 +23,13 @@ image:
   tag: "local"
   pullPolicy: IfNotPresent
 
+# Match hack/local/up.sh's local-build tags so the operator looks for the
+# images that `kind load docker-image` actually loaded.
+images:
+  agentRuntimeMCP: ghcr.io/joe2far/karo-agent-runtime-mcp:local
+  channelGateway: ghcr.io/joe2far/karo-channel-gateway:local
+  loopTrigger: ghcr.io/joe2far/karo-loop-trigger:local
+
 installCRDs: true
 
 webhook:
