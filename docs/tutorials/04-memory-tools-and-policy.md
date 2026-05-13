@@ -1,0 +1,368 @@
+# 04 — Memory, tools, and policy
+
+Goal: turn the agent setup into something an operator could actually run
+in production — with persistent memory across runs, MCP tools the agent
+is allowed to call, and a policy resource that enforces the guardrails.
+
+## What you'll build
+
+We add three resources to the existing tutorial namespace:
+
+```
+   namespace: karo-tutorial
+   ┌────────────────────────────────────────────────────────────┐
+   │                                                            │
+   │   MemoryStore: tutorial-memory   ← NEW                     │
+   │     backend: inmemory                                      │
+   │     scope: team                                            │
+   │                                                            │
+   │   ToolSet: tutorial-tools        ← NEW                     │
+   │     tools: web-search (mcp/sse)                            │
+   │                                                            │
+   │   AgentPolicy: tutorial-policy   ← NEW                     │
+   │     targetSelector: matchLabels {team: tutorial}           │
+   │     models.allowedProviders: [anthropic]                   │
+   │     toolCalls.maxPerMinute: 30                             │
+   │     loop.maxIterationsPerRun: 25                           │
+   │     audit.enabled: true                                    │
+   │                                                            │
+   │   AgentSpecs greeter/planner gain:                         │
+   │     memoryRef:  tutorial-memory                            │
+   │     toolSetRef: tutorial-tools                             │
+   │                                                            │
+   │   AgentTeam.policyRef: tutorial-policy                     │
+   │                                                            │
+   └────────────────────────────────────────────────────────────┘
+```
+
+## Concepts
+
+### `MemoryStore` — persistent recall
+
+KARO doesn't ship a memory engine itself. `MemoryStore` is a binding to
+one of three backends (enum on `spec.backend.type`):
+
+- `redis` — a Redis instance you provide. Cheapest path for local dev;
+  we use this in the tutorial.
+- `pgvector` — a Postgres + pgvector deployment, for similarity recall.
+- `mem0` — [mem0.ai](https://mem0.ai), a managed memory service.
+
+```yaml
+spec:
+  backend:
+    type: redis
+  scope: team             # agent-local | team | org
+  retentionDays: 30
+  maxMemories: 1000
+  categories:             # optional, just labels for stored memories
+    - architecture-decisions
+    - review-feedback
+```
+
+`scope: team` means every member of the same `AgentTeam` shares this
+memory — that's how the planner can recall context the greeter wrote
+last run. `agent-local` scopes memory to a single AgentSpec; `org`
+scopes it across teams in the same namespace.
+
+Agents call into the memory backend through the
+`agent-runtime-mcp` sidecar's `karo_query_memory` and
+`karo_store_memory` tools — see the spec for the full schema.
+
+### `ToolSet` — registered MCP tools
+
+A `ToolSet` is a declarative list of tools an agent is allowed to call.
+Each tool entry has:
+
+- `name` — the logical name used in the agent's `.mcp.json`.
+- `type` — `mcp` (other types are reserved).
+- `transport` — `stdio | sse | http`.
+- `endpoint` (for `sse` / `http`) or `command` (for `stdio`).
+- `permissions` — `read`, `write`, `execute`.
+- `credentialSecret` — secret to inject when starting the tool.
+
+The harness reads the AgentSpec's `toolSetRef` and renders a
+`.mcp.json` into the agent pod so the AI framework (Claude Code, Goose,
+…) sees the tools.
+
+> v0.4.0-alpha note: the operator does not yet auto-launch in-cluster
+> MCP servers. If you reference a tool with `endpoint:
+> http://my-tool/sse`, that server has to already be reachable. For
+> tutorials we use a `webhook` tool with a public endpoint, but it's
+> fine to leave the ToolSet present even if you never call into it.
+
+### `AgentPolicy` — guardrails
+
+`AgentPolicy` is enforced by the policy controller before tool calls,
+model calls, and graph mutations. The fields you'll most often care
+about:
+
+- `models.allowedProviders` — only `anthropic` and `openai` from the
+  ToolSet are allowed. A new ModelConfig pointing at, say, a local
+  ollama provider would be **rejected** for any agent under this
+  policy.
+- `toolCalls.maxPerMinute` / `maxPerLoop` — rate caps. The harness is
+  responsible for backing off if denied.
+- `loop.maxIterationsPerRun` — hard cap on how many times the agent
+  loops within a single task. Stops runaway agents.
+- `taskGraph.allowMutation` / `mutationScope` — whether agents can call
+  `karo_add_task` to grow the graph at runtime.
+- `audit.enabled` — every model and tool call is appended to the audit
+  log destination.
+
+`targetSelector` is a label selector. The policy applies to any
+AgentSpec whose labels match. Our greeter/planner both have
+`team: tutorial`, so `matchLabels: {team: tutorial}` covers them.
+
+## Steps
+
+### 1. Apply the new resources
+
+```yaml
+---
+# ── Redis (the storage backend for MemoryStore) ─────────────────────────
+# A single-replica Redis. Tutorial-scale only — no persistence, no auth.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: karo-tutorial
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: redis } }
+  template:
+    metadata: { labels: { app: redis } }
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          ports: [ { containerPort: 6379 } ]
+          resources:
+            requests: { cpu: "50m",  memory: "64Mi" }
+            limits:   { cpu: "200m", memory: "256Mi" }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: karo-tutorial
+spec:
+  selector: { app: redis }
+  ports: [ { port: 6379, targetPort: 6379 } ]
+---
+# ── MemoryStore ─────────────────────────────────────────────────────────
+apiVersion: karo.dev/v1alpha1
+kind: MemoryStore
+metadata:
+  name: tutorial-memory
+  namespace: karo-tutorial
+spec:
+  backend:
+    type: redis
+  scope: team
+  retentionDays: 30
+  maxMemories: 1000
+  categories:
+    - design-notes
+    - review-feedback
+---
+# ── ToolSet ─────────────────────────────────────────────────────────────
+apiVersion: karo.dev/v1alpha1
+kind: ToolSet
+metadata:
+  name: tutorial-tools
+  namespace: karo-tutorial
+spec:
+  tools:
+    - name: notes
+      type: mcp
+      transport: stdio
+      command: ["sh", "-c", "echo 'noop notes server'; sleep infinity"]
+      permissions: [read, write]
+  policyRef:
+    name: tutorial-policy
+---
+# ── AgentPolicy ─────────────────────────────────────────────────────────
+apiVersion: karo.dev/v1alpha1
+kind: AgentPolicy
+metadata:
+  name: tutorial-policy
+  namespace: karo-tutorial
+spec:
+  targetSelector:
+    matchLabels:
+      team: tutorial
+  models:
+    allowedProviders:
+      - anthropic
+    deniedModels: []
+    requireMinContextWindow: 50000
+  toolCalls:
+    maxPerMinute: 30
+    maxPerLoop: 100
+    requireSandboxForExecute: false
+  loop:
+    maxIterationsPerRun: 25
+    maxRunDurationMinutes: 15
+    requireHumanApprovalAfterIterations: 0
+  taskGraph:
+    allowMutation: false
+    mutationScope: []
+    requireAuditTrail: true
+  audit:
+    enabled: true
+    logLevel: Full
+    logDestination:
+      type: stdout
+    retentionDays: 30
+  dataClassification:
+    allowedLevels:
+      - internal
+    denyPatterns:
+      - "(?i)password\\s*[:=]"
+      - "(?i)api[_-]?key\\s*[:=]"
+  escalation:
+    onPolicyViolation: Block
+```
+
+```bash
+kubectl apply -f memory-tools-policy.yaml
+```
+
+### 2. Wire memory + tools into the existing agents
+
+```bash
+kubectl -n karo-tutorial edit agentspec greeter-agent
+kubectl -n karo-tutorial edit agentspec planner-agent
+```
+
+Add to each `spec`:
+
+```yaml
+spec:
+  memoryRef:  { name: tutorial-memory }
+  toolSetRef: { name: tutorial-tools }
+```
+
+### 3. Attach the policy to the team
+
+```bash
+kubectl -n karo-tutorial edit agentteam tutorial-team
+```
+
+Add at the bottom of `spec`:
+
+```yaml
+spec:
+  policyRef: { name: tutorial-policy }
+  sharedResources:
+    modelConfigRef:  { name: claude-sonnet }
+    memoryRef:       { name: tutorial-memory }
+    toolSetRef:      { name: tutorial-tools }
+```
+
+### 4. Run a task that exercises the new wiring
+
+```bash
+karo say karo-tutorial/planner-agent \
+  "Pull the previous URL-shortener design from memory and refine it." \
+  --type design
+```
+
+The first time the planner runs, memory is empty — that's fine, it
+writes notes for next time (`karo_store_memory` calls show up in the
+log). The second run, memory has content and the planner cites it.
+
+Watch the policy in action:
+
+```bash
+# Operator log shows policy decisions
+kubectl logs -n karo-system -l app.kubernetes.io/name=karo-operator | grep policy | tail -20
+```
+
+### 5. Demonstrate a policy rejection
+
+Try to apply a `ModelConfig` for a provider that isn't on the allowlist:
+
+```yaml
+apiVersion: karo.dev/v1alpha1
+kind: ModelConfig
+metadata:
+  name: vertex-rejected
+  namespace: karo-tutorial
+spec:
+  provider: vertex
+  name: gemini-1.5-pro
+  vertex:
+    projectId: my-project
+    location: us-central1
+```
+
+```bash
+kubectl apply -f vertex-modelconfig.yaml
+# Resource created, but…
+
+# Now point an agent at it:
+kubectl -n karo-tutorial patch agentspec greeter-agent \
+  --type=merge \
+  -p '{"spec":{"modelConfigRef":{"name":"vertex-rejected"}}}'
+```
+
+You should see the policy controller mark the AgentSpec as
+`PolicyViolation` and the operator log warn that `vertex` isn't on
+`allowedProviders`. Revert with:
+
+```bash
+kubectl -n karo-tutorial patch agentspec greeter-agent \
+  --type=merge \
+  -p '{"spec":{"modelConfigRef":{"name":"claude-sonnet"}}}'
+```
+
+## Verify
+
+- `karo describe karo-tutorial/planner-agent` shows the AgentSpec
+  referencing both `memoryRef` and `toolSetRef`.
+- The agent pod has `.mcp.json` rendered with the `notes` tool entry
+  (peek with `kubectl exec` into the pod and `cat
+  /workspace/.mcp.json`).
+- The operator log contains `policy.compliant=true` decisions for the
+  greeter and planner, and `policy.compliant=false` for the
+  vertex-rejected attempt.
+
+## Troubleshooting
+
+### Memory writes aren't surviving across runs
+
+The Redis Deployment in step 1 has no PersistentVolume — restarting
+Redis loses all stored memories. For tutorial purposes that's fine; the
+agent's mailbox and TaskGraph status persist regardless. For real use,
+either:
+
+- Pin Redis to a PVC, or
+- Switch to `backend.type: mem0` with real credentials (see
+  `examples/dev-team/02-infrastructure.yaml`), or
+- Switch to `backend.type: pgvector` with a managed Postgres.
+
+### Policy says "compliant" but I expected "violation"
+
+The policy `targetSelector` may not match. Confirm:
+
+```bash
+kubectl -n karo-tutorial get agentspec planner-agent -o json \
+  | jq '.metadata.labels'
+```
+
+The labels must satisfy `tutorial-policy.spec.targetSelector`. We use
+`matchLabels: {team: tutorial}` — the AgentSpec has `team: tutorial`.
+
+### Tool calls are denied with `RateLimitExceeded`
+
+The policy sets `maxPerMinute: 30`. Raise it if you're hitting it on
+purpose, or lengthen the agent's work into fewer, larger tool calls.
+
+## What's next
+
+You have memory, tools, and policy. The last piece is
+**autonomy** — letting the agent run on a schedule or in response to
+events — and **human-in-the-loop** for approval gates.
+[Tutorial 05](./05-loops-and-channels.md) adds an `AgentLoop` and an
+`AgentChannel`.

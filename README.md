@@ -103,6 +103,42 @@ make local-down         # tears it all down
 See [`docs/local-deployment-guide.md`](docs/local-deployment-guide.md) for
 the full walkthrough, plus k3d and minikube alternatives.
 
+### Learning KARO — step-by-step tutorials
+
+If you're new, follow the
+[**tutorial series**](docs/tutorials/README.md). It walks from a blank
+laptop to a multi-agent team with policy guardrails and human approvals,
+one CRD at a time. Each tutorial is ~10–20 minutes and stays in a single
+namespace so cleanup is one command.
+
+| #  | Tutorial | Concepts |
+|----|----------|----------|
+| 00 | [Install KARO locally](docs/tutorials/00-install-karo-locally.md) | kind, cert-manager, Helm, the `karo` CLI |
+| 01 | [Your first agent](docs/tutorials/01-your-first-agent.md) | `ModelConfig`, `AgentSpec`, `Dispatcher`, `AgentTeam`, `karo say` |
+| 02 | [Teams and capability routing](docs/tutorials/02-teams-and-capability-routing.md) | Multi-agent teams, `capabilityRoutes` |
+| 03 | [TaskGraphs and eval gates](docs/tutorials/03-taskgraphs-and-eval-gates.md) | DAG dependencies, `EvalSuite`, retries |
+| 04 | [Memory, tools, and policy](docs/tutorials/04-memory-tools-and-policy.md) | `MemoryStore`, `ToolSet`, `AgentPolicy` |
+| 05 | [Loops and human-in-the-loop](docs/tutorials/05-loops-and-channels.md) | `AgentLoop` (cron + events), `AgentChannel`, `approval` tasks |
+
+### The `karo` CLI
+
+KARO ships a small CLI at [`hack/local/karo`](hack/local/karo) that
+wraps `kubectl` for the common loops: listing what's running, peeking
+at mailboxes, dispatching ad-hoc tasks, and tailing agent pods.
+
+```bash
+karo list                              # KARO-managed namespaces
+karo agents [<ns>]                     # AgentSpecs
+karo mailbox [<ns>] [<agent>]          # pending message counts
+karo say  <ns>/<agent> "<task>"        # dispatch a one-task TaskGraph
+karo logs <ns>/<agent>                 # tail the agent pod
+karo describe <ns>/<agent>             # AgentInstance + pod detail
+```
+
+Put it on your PATH with `make karo-cli-path` (prints the exact alias /
+symlink command for your checkout). The tutorials assume you've done
+this; you can also call the script directly as `./hack/local/karo …`.
+
 ### Install with Helm
 
 ```bash
@@ -200,7 +236,10 @@ See [`config/samples/`](config/samples/) for complete examples of all 14 CRDs, i
 
 ## Documentation
 
-- [Full Specification (v0.4.0-alpha)](docs/karo-spec-v0.4.0-alpha.md) -- Complete spec with all CRD definitions, Go types, controller flows, and implementation details (~5,200 lines)
+- [**Tutorials**](docs/tutorials/README.md) -- Hands-on walkthroughs, in order, from `make local-up` to a multi-agent team with approvals. Start here if you're new.
+- [Local deployment guide](docs/local-deployment-guide.md) -- kind / k3d / minikube setup details, troubleshooting, image loading.
+- [EKS deployment guide](docs/eks-deployment-guide.md), [GKE deployment guide](docs/gke-deployment-guide.md) -- Production deployment paths.
+- [Full Specification (v0.4.0-alpha)](docs/karo-spec-v0.4.0-alpha.md) -- Complete spec with all CRD definitions, Go types, controller flows, and implementation details (~5,200 lines).
 
 ## Development
 
