@@ -1,0 +1,59 @@
+?   	github.com/joe2far/karo/api/v1alpha1	[no test files]
+?   	github.com/joe2far/karo/cmd	[no test files]
+?   	github.com/joe2far/karo/cmd/agent-runtime-mcp	[no test files]
+?   	github.com/joe2far/karo/internal/channel	[no test files]
+?   	github.com/joe2far/karo/internal/controller	[no test files]
+?   	github.com/joe2far/karo/internal/dag	[no test files]
+?   	github.com/joe2far/karo/internal/eval	[no test files]
+ok  	github.com/joe2far/karo/internal/gateway	0.035s
+?   	github.com/joe2far/karo/internal/git	[no test files]
+?   	github.com/joe2far/karo/internal/network	[no test files]
+?   	github.com/joe2far/karo/internal/policy	[no test files]
+?   	github.com/joe2far/karo/internal/runtime	[no test files]
+  Starting karo suite
+Running Suite: e2e suite - /home/user/karo/test/e2e
+===================================================
+Random Seed: [1m1778714516[0m
+
+Will run [1m1[0m of [1m1[0m specs
+[38;5;243m------------------------------[0m
+[38;5;9m• [FAILED] [0.001 seconds][0m
+[38;5;9m[1mcontroller [BeforeAll] [38;5;243mOperator [0mshould run successfully[0m
+  [38;5;9m[BeforeAll][0m [38;5;243m/home/user/karo/test/e2e/e2e_test.go:33[0m
+  [38;5;243m[It] /home/user/karo/test/e2e/e2e_test.go:58[0m
+
+  [38;5;243mTimeline >>[0m
+  [1mSTEP:[0m installing prometheus operator [38;5;243m@ 05/13/26 23:21:56.988[0m
+  running: kubectl create -f https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.72.0/bundle.yaml
+  [38;5;9m[FAILED][0m in [BeforeAll] - /home/user/karo/test/e2e/e2e_test.go:35 [38;5;243m@ 05/13/26 23:21:56.988[0m
+  [1mSTEP:[0m uninstalling the Prometheus manager bundle [38;5;243m@ 05/13/26 23:21:56.988[0m
+  running: kubectl delete -f https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.72.0/bundle.yaml
+  warning: kubectl delete -f https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.72.0/bundle.yaml failed with error: (exec: "kubectl": executable file not found in $PATH) 
+  [1mSTEP:[0m uninstalling the cert-manager bundle [38;5;243m@ 05/13/26 23:21:56.989[0m
+  running: kubectl delete -f https://github.com/jetstack/cert-manager/releases/download/v1.14.4/cert-manager.yaml
+  warning: kubectl delete -f https://github.com/jetstack/cert-manager/releases/download/v1.14.4/cert-manager.yaml failed with error: (exec: "kubectl": executable file not found in $PATH) 
+  [1mSTEP:[0m removing manager namespace [38;5;243m@ 05/13/26 23:21:56.989[0m
+  running: kubectl delete ns karo-system
+  [38;5;243m<< Timeline[0m
+
+  [38;5;9m[FAILED] Expected success, but got an error:
+      <*errors.errorString | 0xc0002920d0>: 
+      kubectl create -f https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.72.0/bundle.yaml failed with error: (exec: "kubectl": executable file not found in $PATH) 
+      {
+          s: "kubectl create -f https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.72.0/bundle.yaml failed with error: (exec: \"kubectl\": executable file not found in $PATH) ",
+      }[0m
+  [38;5;9mIn [1m[BeforeAll][0m[38;5;9m at: [1m/home/user/karo/test/e2e/e2e_test.go:35[0m [38;5;243m@ 05/13/26 23:21:56.988[0m
+[38;5;243m------------------------------[0m
+
+[38;5;9m[1mSummarizing 1 Failure:[0m
+  [38;5;9m[FAIL][0m [38;5;9m[1mcontroller [BeforeAll] [38;5;243mOperator [0mshould run successfully[0m
+  [38;5;243m/home/user/karo/test/e2e/e2e_test.go:35[0m
+
+[38;5;9m[1mRan 1 of 1 Specs in 0.001 seconds[0m
+[38;5;9m[1mFAIL![0m -- [38;5;10m[1m0 Passed[0m | [38;5;9m[1m1 Failed[0m | [38;5;11m[1m0 Pending[0m | [38;5;14m[1m0 Skipped[0m
+--- FAIL: TestE2E (0.00s)
+FAIL
+FAIL	github.com/joe2far/karo/test/e2e	0.008s
+?   	github.com/joe2far/karo/test/utils	[no test files]
+FAIL
+==EXIT: 1==
