@@ -114,7 +114,7 @@ namespace so cleanup is one command.
 | #  | Tutorial | Concepts |
 |----|----------|----------|
 | 00 | [Install KARO locally](docs/tutorials/00-install-karo-locally.md) | kind, cert-manager, Helm, the `karo` CLI |
-| 01 | [Your first agent](docs/tutorials/01-your-first-agent.md) | `ModelConfig`, `AgentSpec`, `Dispatcher`, `AgentTeam`, `karo say` |
+| 01 | [Your first agent](docs/tutorials/01-your-first-agent.md) | `ModelConfig`, `AgentSpec`, `Dispatcher`, `AgentTeam`, `karo sling` |
 | 02 | [Teams and capability routing](docs/tutorials/02-teams-and-capability-routing.md) | Multi-agent teams, `capabilityRoutes` |
 | 03 | [TaskGraphs and eval gates](docs/tutorials/03-taskgraphs-and-eval-gates.md) | DAG dependencies, `EvalSuite`, retries |
 | 04 | [Memory, tools, and policy](docs/tutorials/04-memory-tools-and-policy.md) | `MemoryStore`, `ToolSet`, `AgentPolicy` |
@@ -130,7 +130,7 @@ at mailboxes, dispatching ad-hoc tasks, and tailing agent pods.
 karo list                              # KARO-managed namespaces
 karo agents [<ns>]                     # AgentSpecs
 karo mailbox [<ns>] [<agent>]          # pending message counts
-karo say  <ns>/<agent> "<task>"        # dispatch a one-task TaskGraph
+karo sling <ns>/<agent> "<task>"       # dispatch a one-task TaskGraph
 karo logs <ns>/<agent>                 # tail the agent pod
 karo describe <ns>/<agent>             # AgentInstance + pod detail
 ```

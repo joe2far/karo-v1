@@ -5,7 +5,7 @@
 #   list                       List karo namespaces and their agents/mailboxes
 #   agents [<ns>]              List AgentSpecs in <ns> (or all namespaces)
 #   mailbox [<ns>] [<agent>]   Show mailbox pending counts
-#   say <ns>/<agent> <title>   Send a one-task TaskGraph to <agent>
+#   sling <ns>/<agent> <title> Send a one-task TaskGraph to <agent>
 #                                Flags: --description <s>, --type <t>,
 #                                       --priority {High|Medium|Low},
 #                                       --dispatcher <name>
@@ -13,7 +13,7 @@
 #   describe <ns>/<agent>      kubectl describe AgentInstance + Pod
 #
 # `<agent>` is an AgentSpec name. The CLI finds the matching AgentInstance pod
-# automatically. `say` creates an ad-hoc TaskGraph that the namespace's
+# automatically. `sling` creates an ad-hoc TaskGraph that the namespace's
 # Dispatcher routes to the agent's mailbox — the same path the harness uses for
 # all other tasks.
 
@@ -117,10 +117,10 @@ cmd_mailbox() {
   fi
 }
 
-cmd_say() {
+cmd_sling() {
   local ref="${1:-}"; shift || true
   local title="${1:-}"; shift || true
-  [[ -z "$ref" || -z "$title" ]] && die "usage: $PROG say <ns>/<agent> \"<title>\" [--description ...] [--type ...] [--priority ...] [--dispatcher ...]"
+  [[ -z "$ref" || -z "$title" ]] && die "usage: $PROG sling <ns>/<agent> \"<title>\" [--description ...] [--type ...] [--priority ...] [--dispatcher ...]"
   parse_ref "$ref"
 
   local description="" task_type="impl" priority="High" dispatcher_override=""
@@ -151,7 +151,7 @@ cmd_say() {
 
   # Build a unique TaskGraph name.
   local ts; ts="$(date +%s)"
-  local tg_name="karo-say-${AGENT}-${ts}"
+  local tg_name="karo-sling-${AGENT}-${ts}"
   # k8s name length cap = 253; clamp aggressively.
   tg_name="${tg_name:0:253}"
 
@@ -163,7 +163,7 @@ cmd_say() {
 import sys, json, yaml
 spec = json.load(sys.stdin)
 labels = spec.get("metadata", {}).get("labels", {}) or {}
-labels["karo.dev/source"] = "karo-say"
+labels["karo.dev/source"] = "karo-sling"
 print(yaml.safe_dump({"labels": labels}, default_flow_style=False).rstrip())')"
 
   local now; now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -176,7 +176,7 @@ metadata:
   namespace: ${NS}
   ${labels_yaml}
 spec:
-  description: "Ad-hoc task from \`karo say\`."
+  description: "Ad-hoc task from \`karo sling\`."
   ownerAgentRef:
     name: ${AGENT}
   dispatcherRef:
@@ -188,7 +188,7 @@ spec:
       description: $(printf '%s' "$description" | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read()))')
       deps: []
       priority: ${priority}
-      addedBy: karo-say
+      addedBy: karo-sling
       addedAt: "${now}"
       timeoutMinutes: 60
   dispatchPolicy:
@@ -215,7 +215,7 @@ cmd_logs() {
   find_agent_pod "$NS" "$AGENT"
   if [[ -z "$POD" ]]; then
     warn "no running pod for AgentSpec '$AGENT' in '$NS' — agent may be scaled to 0 (OnDemand)"
-    warn "send a task with: $PROG say $NS/$AGENT \"...\""
+    warn "send a task with: $PROG sling $NS/$AGENT \"...\""
     return 1
   fi
   log "tailing pod $POD (Ctrl-C to stop)"
@@ -240,7 +240,7 @@ case "${1:-}" in
   list)     require kubectl; shift; cmd_list "$@" ;;
   agents)   require kubectl; shift; cmd_agents "$@" ;;
   mailbox)  require kubectl; shift; cmd_mailbox "$@" ;;
-  say)      require kubectl; require python3; shift; cmd_say "$@" ;;
+  sling)    require kubectl; require python3; shift; cmd_sling "$@" ;;
   logs)     require kubectl; shift; cmd_logs "$@" ;;
   describe) require kubectl; shift; cmd_describe "$@" ;;
   *) warn "unknown subcommand: $1"; usage 1 ;;

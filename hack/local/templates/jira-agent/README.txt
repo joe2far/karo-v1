@@ -32,7 +32,7 @@ What gets created in the namespace:
 
 Drive it from the CLI:
 
-  hack/local/karo say jira/jira-agent "Triage JIRA-1234" \
+  hack/local/karo sling jira/jira-agent "Triage JIRA-1234" \
       --type review \
       --description "Recent crash report; needs priority + component"
   hack/local/karo logs jira/jira-agent

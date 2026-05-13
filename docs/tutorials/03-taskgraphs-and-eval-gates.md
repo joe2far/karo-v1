@@ -34,7 +34,7 @@ an `EvalSuite` decides whether the design is good enough to proceed.
 
 ### `TaskGraph` is the unit of work
 
-`karo say` is convenient but creates only single-task graphs. Real work
+`karo sling` is convenient but creates only single-task graphs. Real work
 is multi-task: design → implement → review → eval. A `TaskGraph`
 declares **all** tasks up front, with `deps` between them, and the
 Dispatcher walks the DAG dispatching tasks as their deps clear.

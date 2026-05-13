@@ -262,7 +262,7 @@ kubectl -n karo-tutorial patch agentteam tutorial-team --type=merge -p \
 ### 4. Run a task that exercises the new wiring
 
 ```bash
-karo say karo-tutorial/planner-agent \
+karo sling karo-tutorial/planner-agent \
   "Pull the previous URL-shortener design from memory and refine it." \
   --type design
 ```

@@ -28,8 +28,8 @@ by capability.
    │                                                            │
    └────────────────────────────────────────────────────────────┘
 
-   $ karo say karo-tutorial/planner-agent "Design X" --type design
-   $ karo say karo-tutorial/greeter-agent "Greet" --type impl
+   $ karo sling karo-tutorial/planner-agent "Design X" --type design
+   $ karo sling karo-tutorial/greeter-agent "Greet" --type impl
 ```
 
 ## Concepts
@@ -161,7 +161,7 @@ kubectl -n karo-tutorial patch dispatcher tutorial-router --type=merge -p '{
 ### 4. Dispatch a `design` task
 
 ```bash
-karo say karo-tutorial/planner-agent \
+karo sling karo-tutorial/planner-agent \
   "Sketch a design for a URL shortener" \
   --type design
 ```
@@ -180,7 +180,7 @@ once the planner ACKs the message.
 ### 5. Dispatch an `impl` task, alongside
 
 ```bash
-karo say karo-tutorial/greeter-agent "Pick a friendly emoji" --type impl
+karo sling karo-tutorial/greeter-agent "Pick a friendly emoji" --type impl
 ```
 
 The Dispatcher now has live work for both agents. If you fire both
@@ -195,12 +195,12 @@ own mailbox.
 - `karo list` shows both AgentInstances coming and going.
 - A `design` task addressed to `greeter-agent` would be **blocked**:
   ```
-  karo say karo-tutorial/greeter-agent "Design something" --type design
+  karo sling karo-tutorial/greeter-agent "Design something" --type design
   ```
   greeter has no `design` capability, so the Dispatcher routes to
   `planner-agent` anyway (because the route says so), and the result
   ends up in the planner's mailbox even though you "addressed" the
-  greeter. That's the lesson: **`karo say <agent>` is shorthand for
+  greeter. That's the lesson: **`karo sling <agent>` is shorthand for
   pinning, but the Dispatcher's `capabilityRoutes` is authoritative** —
   the agent named on the CLI is used to source labels and the default
   Dispatcher; routing of the task itself happens by `type`.
@@ -209,7 +209,7 @@ own mailbox.
 
 ### Task ends up in the wrong mailbox
 
-That's almost always the lesson above — `karo say <agent>` does not
+That's almost always the lesson above — `karo sling <agent>` does not
 override `Dispatcher.capabilityRoutes`. If you want a task to go to a
 specific agent regardless of type, add a capability matching the task
 type to that agent's `AgentSpec`, then change the Dispatcher route.
@@ -239,6 +239,6 @@ time) or give Docker / Colima more CPU and memory.
 
 You can route work to specialists. In
 [tutorial 03](./03-taskgraphs-and-eval-gates.md) we stop using
-`karo say` (which is one-task-at-a-time) and apply a real **TaskGraph**:
+`karo sling` (which is one-task-at-a-time) and apply a real **TaskGraph**:
 a multi-step workflow with dependencies, retries, and an eval gate that
 holds the work back until quality criteria pass.
