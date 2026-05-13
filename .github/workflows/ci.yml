@@ -104,6 +104,12 @@ jobs:
           - name: karo-harness-open-code
             dockerfile: harness/open-code/Dockerfile
             context: harness/open-code
+          - name: karo-harness-codex
+            dockerfile: harness/codex/Dockerfile
+            context: harness/codex
+          - name: karo-harness-gemini-cli
+            dockerfile: harness/gemini-cli/Dockerfile
+            context: harness/gemini-cli
     steps:
       - uses: actions/checkout@v4
 

@@ -19,6 +19,10 @@ spec:
   maxPendingMessages: 100        # max unprocessed messages in status; oldest dropped if exceeded
   maxMessageSizeBytes: 4096      # reject messages larger than this
 
+  # NOTE: the spec doc describes delivery.type as polling|webhook|env-inject
+  # but the current Go type and generated CRD enum is pull|push. The sample
+  # uses pull so `kubectl apply` succeeds today; reconciling the type with
+  # the spec is tracked as a separate fix.
   delivery:
-    type: polling                # polling | webhook | env-inject
+    type: pull
     pollingIntervalSeconds: 10
