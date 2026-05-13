@@ -4,7 +4,7 @@
 # in SSE mode on port 9000.
 #
 # Why a Deployment instead of stdio inside the harness?
-#   The claude-code harness image is node:22-slim — it has no Python or `uvx`,
+#   The claude-code harness image is node:24-slim — it has no Python or `uvx`,
 #   so we run the Python MCP server out-of-process and connect to it over the
 #   pod network. This also means switching MCP server implementations (e.g.
 #   to a self-hosted Atlassian DC) is just a Deployment swap.
