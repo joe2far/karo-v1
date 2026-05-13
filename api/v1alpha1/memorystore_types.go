@@ -19,7 +19,7 @@ type MemoryStoreSpec struct {
 }
 
 type MemoryBackend struct {
-	// +kubebuilder:validation:Enum=mem0;redis;pgvector
+	// +kubebuilder:validation:Enum=inmemory;mem0;redis;pgvector
 	Type string      `json:"type"`
 	Mem0 *Mem0Config `json:"mem0,omitempty"`
 }

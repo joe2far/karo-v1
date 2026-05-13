@@ -230,6 +230,18 @@ local-dev-team: ## Apply the dev-team example to the local cluster.
 local-logs: ## Tail KARO operator logs in the local cluster.
 	kubectl logs -n karo-system -l app.kubernetes.io/name=karo-operator --tail=200 -f
 
+.PHONY: karo-cli-path
+karo-cli-path: ## Print shell snippets for putting the `karo` CLI on your PATH.
+	@cli="$$(cd "$$(dirname "hack/local/karo")" && pwd)/karo"; \
+	echo "The karo CLI script lives at:"; \
+	echo "  $$cli"; \
+	echo; \
+	echo "Add it to your current shell with one of:"; \
+	echo "  alias karo=\"$$cli\""; \
+	echo "  ln -sf \"$$cli\" /usr/local/bin/karo   # needs sudo"; \
+	echo; \
+	echo "Then run:   karo list"
+
 # PLATFORMS defines the target platforms for the manager image be built to provide support to multiple
 # architectures. (i.e. make docker-buildx IMG=myregistry/mypoperator:0.0.1). To use this option you need to:
 # - be able to use docker buildx. More info: https://docs.docker.com/build/buildx/
