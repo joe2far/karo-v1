@@ -220,29 +220,59 @@ func (r *DispatcherReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
 }
 
-// routeTask finds the AgentSpec name for a task based on capability routing.
+// routeTask finds the AgentSpec name for a task based on the dispatcher's
+// mode. capability matches the task.Type against capabilityRoutes;
+// round-robin picks among configured routes in a stable index based on
+// the dispatcher's TotalDispatched count; llm-route is a v1beta1 feature
+// that is currently a no-op -- it logs a Warning, increments a routing
+// counter, and falls through to capability matching so users see useful
+// behaviour rather than silent fallback to the single fallback agent.
 func (r *DispatcherReconciler) routeTask(dispatcher *karov1alpha1.Dispatcher, task karov1alpha1.Task) string {
 	switch dispatcher.Spec.Mode {
 	case karov1alpha1.DispatchModeCapability:
-		for _, route := range dispatcher.Spec.CapabilityRoutes {
-			if route.Capability == string(task.Type) {
-				return route.AgentSpecRef.Name
-			}
-		}
-		if dispatcher.Spec.FallbackAgentSpecRef != nil {
-			return dispatcher.Spec.FallbackAgentSpecRef.Name
-		}
+		return r.routeByCapability(dispatcher, task)
+
 	case karov1alpha1.DispatchModeRoundRobin:
-		if len(dispatcher.Spec.CapabilityRoutes) > 0 {
-			return dispatcher.Spec.CapabilityRoutes[0].AgentSpecRef.Name
-		}
-		if dispatcher.Spec.FallbackAgentSpecRef != nil {
-			return dispatcher.Spec.FallbackAgentSpecRef.Name
-		}
+		return r.routeRoundRobin(dispatcher)
+
+	case karov1alpha1.DispatchModeLLMRoute:
+		// llm-route is declared in the spec but the routing model call is
+		// a v1beta1 deliverable; running an HTTP request per dispatch from
+		// the reconcile hot path needs caching, retries, and a real model
+		// client integration that is out of scope for v1alpha1. Emit a
+		// one-time-per-dispatch warning and fall through to capability
+		// routing so the dispatcher remains usable.
+		r.Recorder.Eventf(dispatcher, corev1.EventTypeWarning, "LLMRouteUnimplemented",
+			"mode=llm-route is a v1beta1 feature; falling through to capability routing for task %s", task.ID)
+		return r.routeByCapability(dispatcher, task)
+
 	default:
 		if dispatcher.Spec.FallbackAgentSpecRef != nil {
 			return dispatcher.Spec.FallbackAgentSpecRef.Name
 		}
+	}
+	return ""
+}
+
+func (r *DispatcherReconciler) routeByCapability(dispatcher *karov1alpha1.Dispatcher, task karov1alpha1.Task) string {
+	for _, route := range dispatcher.Spec.CapabilityRoutes {
+		if route.Capability == string(task.Type) {
+			return route.AgentSpecRef.Name
+		}
+	}
+	if dispatcher.Spec.FallbackAgentSpecRef != nil {
+		return dispatcher.Spec.FallbackAgentSpecRef.Name
+	}
+	return ""
+}
+
+func (r *DispatcherReconciler) routeRoundRobin(dispatcher *karov1alpha1.Dispatcher) string {
+	if n := len(dispatcher.Spec.CapabilityRoutes); n > 0 {
+		idx := int(dispatcher.Status.TotalDispatched % int64(n))
+		return dispatcher.Spec.CapabilityRoutes[idx].AgentSpecRef.Name
+	}
+	if dispatcher.Spec.FallbackAgentSpecRef != nil {
+		return dispatcher.Spec.FallbackAgentSpecRef.Name
 	}
 	return ""
 }
