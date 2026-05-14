@@ -133,6 +133,19 @@ lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes
 build: manifests generate fmt vet ## Build manager binary.
 	go build -o bin/manager cmd/main.go
 
+.PHONY: build-karo
+build-karo: ## Build the karo CLI binary into bin/karo.
+	go build -o bin/karo ./cmd/karo
+
+.PHONY: install-karo
+install-karo: build-karo ## Install the karo CLI into $$GOPATH/bin (or /usr/local/bin).
+	@if [ -n "$$GOPATH" ]; then \
+	  install -m 0755 bin/karo $$GOPATH/bin/karo && \
+	  echo "installed: $$GOPATH/bin/karo"; \
+	else \
+	  echo "GOPATH not set -- copy bin/karo wherever you want it on PATH"; \
+	fi
+
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host.
 	go run ./cmd/main.go
