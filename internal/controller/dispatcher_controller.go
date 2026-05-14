@@ -31,6 +31,7 @@ import (
 // +kubebuilder:rbac:groups=karo.dev,resources=agentmailboxes/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=karo.dev,resources=agentinstances,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=karo.dev,resources=agentspecs,verbs=get;list;watch
+// +kubebuilder:rbac:groups=karo.dev,resources=skills,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 
 // DispatcherReconciler reconciles a Dispatcher object.
@@ -133,10 +134,29 @@ func (r *DispatcherReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			}
 
 			// Resolve SkillPrompt from AgentSpec capabilities for the matched task type.
+			// Precedence: inline SkillPrompt > SkillRef (resolves to Skill.spec.prompt).
+			// Falling back to empty string is fine -- the agent harness
+			// concatenates with the AgentSpec's systemPrompt.
 			var skillPrompt string
 			for _, cap := range agentSpec.Spec.Capabilities {
-				if cap.Name == string(task.Type) && cap.SkillPrompt != nil && cap.SkillPrompt.Inline != "" {
+				if cap.Name != string(task.Type) {
+					continue
+				}
+				if cap.SkillPrompt != nil && cap.SkillPrompt.Inline != "" {
 					skillPrompt = cap.SkillPrompt.Inline
+					break
+				}
+				if cap.SkillRef != nil && cap.SkillRef.Name != "" {
+					var skill karov1alpha1.Skill
+					skillKey := types.NamespacedName{Name: cap.SkillRef.Name, Namespace: dispatcher.Namespace}
+					if err := r.Get(ctx, skillKey, &skill); err == nil {
+						if skill.Spec.Prompt.Inline != "" {
+							skillPrompt = skill.Spec.Prompt.Inline
+						}
+					} else {
+						r.Recorder.Eventf(&dispatcher, corev1.EventTypeWarning, "SkillNotFound",
+							"AgentCapability %s.skillRef points at missing Skill %s: %v", cap.Name, cap.SkillRef.Name, err)
+					}
 					break
 				}
 			}

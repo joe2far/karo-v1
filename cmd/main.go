@@ -215,6 +215,14 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "AgentLoop")
 		os.Exit(1)
 	}
+	if err = (&controller.SkillReconciler{
+		Client:   mgr.GetClient(),
+		Scheme:   mgr.GetScheme(),
+		Recorder: mgr.GetEventRecorderFor("skill-controller"),
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "Skill")
+		os.Exit(1)
+	}
 	gatewayManager := channel.NewGatewayManager(mgr.GetClient())
 
 	if err = (&controller.AgentChannelReconciler{

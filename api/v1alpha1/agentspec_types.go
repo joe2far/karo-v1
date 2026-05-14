@@ -56,9 +56,19 @@ const (
 
 type AgentCapability struct {
 	// +kubebuilder:validation:MinLength=1
-	Name          string              `json:"name"`
-	SkillPrompt   *SystemPromptConfig `json:"skillPrompt,omitempty"`
-	RequiredTools []string            `json:"requiredTools,omitempty"`
+	Name string `json:"name"`
+	// SkillPrompt is an inline or ConfigMap-backed prompt the dispatcher
+	// injects on each task assignment. Mutually exclusive with SkillRef
+	// (controller picks SkillPrompt if both are set; surfaces a warning
+	// event).
+	SkillPrompt *SystemPromptConfig `json:"skillPrompt,omitempty"`
+	// SkillRef points at a namespace-scoped Skill CRD whose spec.prompt
+	// the dispatcher resolves at dispatch time, then injects as the
+	// mailbox message's skillPrompt -- the harness pathway is unchanged
+	// (zero harness change required). Use this when multiple agents in a
+	// namespace should share a single reusable skill bundle.
+	SkillRef      *corev1.LocalObjectReference `json:"skillRef,omitempty"`
+	RequiredTools []string                     `json:"requiredTools,omitempty"`
 }
 
 type AgentConfigFile struct {
