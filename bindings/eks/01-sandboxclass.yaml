@@ -1,0 +1,14 @@
+# EKS binding skeleton: gVisor sandbox for agent pods.
+#
+# Requires the gVisor RuntimeClass to be installed on the cluster. The
+# AgentInstance reconciler stamps Pod.Spec.RuntimeClassName when an
+# AgentSpec.spec.sandboxClassRef resolves to a SandboxClass with
+# RuntimeClassName set.
+apiVersion: karo.dev/v1alpha1
+kind: SandboxClass
+metadata:
+  name: default
+spec:
+  runtimeClassName: gvisor
+  networkPolicy:
+    egress: restricted

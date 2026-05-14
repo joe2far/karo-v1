@@ -1,0 +1,14 @@
+# GKE binding skeleton: gVisor sandbox for agent pods.
+#
+# Requires GKE Sandbox enabled on at least one nodepool, which exposes
+# the gVisor RuntimeClass on the cluster. The AgentInstance reconciler
+# stamps Pod.Spec.RuntimeClassName when an AgentSpec.spec.sandboxClassRef
+# resolves to a SandboxClass with RuntimeClassName set.
+apiVersion: karo.dev/v1alpha1
+kind: SandboxClass
+metadata:
+  name: default
+spec:
+  runtimeClassName: gvisor
+  networkPolicy:
+    egress: restricted

@@ -1,0 +1,41 @@
+apiVersion: karo.dev/v1alpha1
+kind: AgentTeam
+metadata:
+  name: sample-team
+  namespace: {{ .Values.namespace }}
+  labels:
+    karo.dev/team: sample-team
+    {{- include "sample-team.labels" . | nindent 4 }}
+spec:
+  description: |
+    A minimal team: implementer + reviewer.
+  dispatcherRef:
+    name: sample-team-dispatcher
+  agents:
+    - agentSpecRef:
+        name: {{ .Values.agents.implementer.name }}
+      role: executor
+    - agentSpecRef:
+        name: {{ .Values.agents.reviewer.name }}
+      role: reviewer
+  # The signature feature of the sharing model: this chart declares
+  # logical requirements but ships no secrets. A TeamBinding in the
+  # operator's namespace must satisfy these. The AgentInstance
+  # reconciler refuses to create pods while any non-optional require
+  # here is unbound (see review/pass2/01-fix-verification.md P2-R03).
+  requires:
+    models:
+      - name: main
+        description: "Primary model used by both agents."
+    credentials:
+      - name: github-pat
+        optional: true
+        description: "Workspace credential for the implementer (push) and reviewer (pull). Optional in the default demo."
+    channels:
+      - name: approvals
+        optional: true
+        description: "Slack/Telegram channel for human approval rounds. Optional."
+    sandboxes:
+      - name: default
+        optional: true
+        description: "Sandbox class for the agent pods (gVisor in prod, none in kind)."

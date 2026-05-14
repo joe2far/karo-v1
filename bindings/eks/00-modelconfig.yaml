@@ -1,0 +1,23 @@
+# EKS binding skeleton: real Anthropic via Bedrock + IRSA.
+#
+# Replace the placeholders before applying:
+#   <REPLACE-aws-region>            e.g. us-east-1
+#   <REPLACE-aws-account-id>        the IAM-role-owning account
+#   <REPLACE-bedrock-model-id>      e.g. anthropic.claude-sonnet-4-20250514-v1:0
+#
+# The EKS cluster must have OIDC + the IRSA add-on; the IAM role's
+# trust policy must permit the karo-agent-<spec> ServiceAccount the
+# operator creates per AgentSpec.
+apiVersion: karo.dev/v1alpha1
+kind: ModelConfig
+metadata:
+  name: main
+spec:
+  provider: bedrock
+  name: <REPLACE-bedrock-model-id>
+  bedrock:
+    region: <REPLACE-aws-region>
+    irsaRoleArn: arn:aws:iam::<REPLACE-aws-account-id>:role/karo-agent-bedrock
+  parameters:
+    maxTokens: 8192
+    temperature: 0.2

@@ -1,0 +1,20 @@
+# GKE binding skeleton: real Anthropic via Vertex AI + Workload Identity.
+#
+# Replace the placeholders before applying:
+#   <REPLACE-gcp-project>           e.g. my-project-id
+#   <REPLACE-gcp-location>          e.g. us-east5
+#   <REPLACE-gcp-service-account>   e.g. karo-agent@my-project.iam.gserviceaccount.com
+apiVersion: karo.dev/v1alpha1
+kind: ModelConfig
+metadata:
+  name: main
+spec:
+  provider: vertex
+  name: claude-sonnet-4-5@vertex
+  vertex:
+    project: <REPLACE-gcp-project>
+    location: <REPLACE-gcp-location>
+    gcpServiceAccount: <REPLACE-gcp-service-account>
+  parameters:
+    maxTokens: 8192
+    temperature: 0.2

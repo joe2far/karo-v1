@@ -1,0 +1,17 @@
+apiVersion: v2
+name: sample-team
+description: |
+  A minimal shareable KARO team. Declares spec.requires for the resources
+  it needs from a TeamBinding (model, credentials, channel, sandbox) but
+  ships no secrets, no ModelConfig, no AgentChannel. Apply a TeamBinding
+  in your namespace (see bindings/kind, bindings/eks, bindings/gke) to
+  satisfy the requires before the team will become Ready.
+type: application
+version: 0.4.0-alpha
+appVersion: "0.4.0-alpha"
+keywords:
+  - karo
+  - agents
+  - sample
+maintainers:
+  - name: KARO

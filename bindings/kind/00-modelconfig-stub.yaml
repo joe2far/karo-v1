@@ -1,0 +1,24 @@
+# kind binding: stub model provider.
+#
+# Routes the agent containers' model calls to the sidecar's stub HTTP
+# shim (see internal/runtime/stub.go) so `karo dev up` works with zero
+# API keys. The stub returns the per-task-type canned responses
+# declared in spec.stub.responses; KARO_STUB_RESPONSE_<TYPE> env vars
+# carry them onto the pod.
+apiVersion: karo.dev/v1alpha1
+kind: ModelConfig
+metadata:
+  # The logical name the sample-team chart's AgentSpec.modelConfigRef
+  # references. Must match `bindings.models[*].modelConfigRef.name`
+  # in the TeamBinding below.
+  name: main
+spec:
+  provider: stub
+  name: karo-stub
+  stub:
+    defaultResponse: "stub: offline demo response."
+    responses:
+      impl: "stub: implementation submitted as https://example.com/pr/42"
+      review: "stub: LGTM"
+      eval: "stub: passed"
+    latencyMs: 200
