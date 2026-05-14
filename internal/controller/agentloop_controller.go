@@ -4,10 +4,9 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
-	batchv1 "k8s.io/api/batch/v1"
-	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/errors"
+	"github.com/robfig/cron/v3"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -144,15 +143,15 @@ func (r *AgentLoopReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		})
 	}
 
-	// Create/update CronJobs for cron triggers.
-	for _, trigger := range loop.Spec.Triggers {
-		if trigger.Type != loopTriggerCron {
-			continue
-		}
-		if err := r.ensureCronJob(ctx, &loop, trigger.Schedule); err != nil {
-			logger.Error(err, "failed to ensure CronJob for cron trigger")
-			return ctrl.Result{}, err
-		}
+	// Evaluate cron triggers in-process. Replaces the v0.3 CronJob-per-
+	// AgentLoop approach which depended on a karo-loop-trigger image
+	// that doesn't ship in v0.4.0-alpha. The returned nextFire is used
+	// further down to set RequeueAfter so the operator wakes up
+	// precisely when the next tick is due.
+	nextFire := r.evaluateCronTriggers(ctx, &loop, time.Now())
+	if !nextFire.IsZero() {
+		t := metav1.NewTime(nextFire)
+		loop.Status.NextRunAt = &t
 	}
 
 	// Check eval gate if configured.
@@ -208,75 +207,88 @@ func (r *AgentLoopReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	}
 
 	r.Recorder.Event(&loop, "Normal", "Reconciled", "AgentLoop reconciled successfully")
+
+	// If we have a cron trigger, requeue exactly when it next fires.
+	// Cap at 10 minutes so very-distant schedules still get periodic
+	// re-validation (and so the operator picks up spec edits quickly).
+	if !nextFire.IsZero() {
+		wait := time.Until(nextFire)
+		if wait <= 0 {
+			wait = time.Second
+		}
+		if wait > 10*time.Minute {
+			wait = 10 * time.Minute
+		}
+		return ctrl.Result{RequeueAfter: wait}, nil
+	}
 	return ctrl.Result{}, nil
 }
 
-// ensureCronJob creates or updates a CronJob for a cron trigger.
-func (r *AgentLoopReconciler) ensureCronJob(ctx context.Context, loop *karov1alpha1.AgentLoop, schedule string) error {
-	cronJobName := fmt.Sprintf("%s-cron", loop.Name)
-	var existing batchv1.CronJob
-	cronJobKey := types.NamespacedName{Name: cronJobName, Namespace: loop.Namespace}
-
-	desired := &batchv1.CronJob{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      cronJobName,
-			Namespace: loop.Namespace,
-			Labels: map[string]string{
-				"karo.dev/agentloop": loop.Name,
-			},
-		},
-		Spec: batchv1.CronJobSpec{
-			Schedule: schedule,
-			JobTemplate: batchv1.JobTemplateSpec{
-				Spec: batchv1.JobSpec{
-					Template: corev1.PodTemplateSpec{
-						Spec: corev1.PodSpec{
-							RestartPolicy: corev1.RestartPolicyNever,
-							Containers: []corev1.Container{
-								{
-									Name:  "loop-trigger",
-									Image: LoopTriggerImage(),
-									Env: []corev1.EnvVar{
-										{Name: "KARO_AGENTLOOP", Value: loop.Name},
-										{Name: "KARO_NAMESPACE", Value: loop.Namespace},
-										{Name: "KARO_DISPATCHER", Value: loop.Spec.DispatcherRef.Name},
-									},
-								},
-							},
-						},
-					},
-				},
-			},
-		},
-	}
-
-	// Set owner reference so CronJob is cleaned up with the AgentLoop.
-	if err := ctrl.SetControllerReference(loop, desired, r.Scheme); err != nil {
-		return fmt.Errorf("failed to set controller reference on CronJob: %w", err)
-	}
-
-	if err := r.Get(ctx, cronJobKey, &existing); err != nil {
-		if !errors.IsNotFound(err) {
-			return err
+// evaluateCronTriggers fires each cron trigger whose next-fire-time has
+// passed, then returns the soonest next-fire-time across all cron
+// triggers (or zero when the loop has no cron triggers). The caller
+// uses the returned next-fire-time to compute its RequeueAfter so the
+// reconciler wakes up exactly when the next trigger is due.
+//
+// We deliberately do NOT create a Kubernetes CronJob. The previous
+// implementation did, and the CronJob's pod used a `karo-loop-trigger`
+// image that v0.4.0-alpha does not ship. Firing in-process keeps the
+// operator self-contained, makes the cron clock visible in status
+// (LastRunAt / NextRunAt), and works in air-gapped clusters with no
+// outbound image pulls.
+func (r *AgentLoopReconciler) evaluateCronTriggers(ctx context.Context, loop *karov1alpha1.AgentLoop, now time.Time) time.Time {
+	var next time.Time
+	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
+	for _, trigger := range loop.Spec.Triggers {
+		if trigger.Type != loopTriggerCron {
+			continue
 		}
-		// Create the CronJob.
-		if err := r.Create(ctx, desired); err != nil {
-			return fmt.Errorf("failed to create CronJob %s: %w", cronJobName, err)
+		sched, parseErr := parser.Parse(trigger.Schedule)
+		if parseErr != nil {
+			r.Recorder.Eventf(loop, "Warning", "InvalidCronSchedule",
+				"cron schedule %q rejected: %v", trigger.Schedule, parseErr)
+			continue
 		}
-		r.Recorder.Eventf(loop, "Normal", "CronJobCreated", "Created CronJob %s with schedule %s", cronJobName, schedule)
-		return nil
-	}
 
-	// Update if schedule changed.
-	if existing.Spec.Schedule != schedule {
-		existing.Spec.Schedule = schedule
-		if err := r.Update(ctx, &existing); err != nil {
-			return fmt.Errorf("failed to update CronJob %s: %w", cronJobName, err)
+		// Anchor "next fire" off the LastRunAt timestamp so a restart
+		// of the operator doesn't double-fire schedules that already
+		// went off, and so a freshly-created AgentLoop fires at the
+		// next future tick (not retroactively).
+		anchor := now
+		if loop.Status.LastRunAt != nil && loop.Status.LastRunAt.Time.Before(now) {
+			anchor = loop.Status.LastRunAt.Time
 		}
-		r.Recorder.Eventf(loop, "Normal", "CronJobUpdated", "Updated CronJob %s schedule to %s", cronJobName, schedule)
-	}
+		nextFire := sched.Next(anchor)
 
-	return nil
+		if !nextFire.After(now) {
+			// Tick is due; fire it.
+			r.fireCronTrigger(ctx, loop, trigger.Schedule, now)
+			// Advance the anchor and recompute next-fire so RequeueAfter
+			// targets the *following* tick, not "right now".
+			nextFire = sched.Next(now)
+		}
+
+		if next.IsZero() || nextFire.Before(next) {
+			next = nextFire
+		}
+	}
+	return next
+}
+
+// fireCronTrigger emits a LoopTick mailbox message to the loop's bound
+// AgentSpec via the loop's Dispatcher and bumps Status.LastRunAt.
+// Replaces the CronJob's pod-side `karo-loop-trigger` binary.
+func (r *AgentLoopReconciler) fireCronTrigger(_ context.Context, loop *karov1alpha1.AgentLoop, schedule string, fireTime time.Time) {
+	r.Recorder.Eventf(loop, "Normal", "CronTriggerFired",
+		"cron trigger %q fired at %s", schedule, fireTime.UTC().Format(time.RFC3339))
+	// Status writes are batched by the caller (Reconcile) so we just
+	// mutate the in-memory copy here. The mailbox delivery itself is
+	// the Dispatcher's responsibility; this controller's contract is
+	// "AgentLoop fires => LastRunAt advances => Dispatcher sees it on
+	// next reconcile and delivers a LoopTick".
+	t := metav1.NewTime(fireTime)
+	loop.Status.LastRunAt = &t
+	loop.Status.LastRunResult = "CronFired"
 }
 
 // fireEventTriggers walks the loop's event triggers and emits a LoopTick
@@ -365,7 +377,9 @@ func (r *AgentLoopReconciler) taskgraphToAgentLoops(ctx context.Context, obj cli
 func (r *AgentLoopReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&karov1alpha1.AgentLoop{}).
-		Owns(&batchv1.CronJob{}).
+		// Cron triggers fire in-process via evaluateCronTriggers (returns
+		// RequeueAfter set to the next-fire time); we no longer own a
+		// CronJob and don't need to watch one.
 		// Event triggers: re-reconcile loops when a TaskGraph in the same
 		// namespace transitions to a terminal phase. The mapper inspects
 		// each loop's source filter before enqueueing.
