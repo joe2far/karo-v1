@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
@@ -80,6 +81,15 @@ func (r *DispatcherReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		if tg.Status.TaskStatuses == nil {
 			continue
 		}
+
+		// Track the in-memory dispatch transitions we make in this pass so
+		// we can re-apply them onto a freshly-fetched TaskGraph at write
+		// time. Without this, we read the TG once at L57, mutate
+		// tg.Status.TaskStatuses in memory, and write it back -- racing
+		// against the TaskGraph controller's own status writes (e.g. a
+		// task transitioning from InProgress to EvalPending). H6.
+		dispatched := map[string]karov1alpha1.TaskRuntimeState{}
+		anyDispatched := false
 
 		// Build task lookup.
 		taskByID := make(map[string]karov1alpha1.Task, len(tg.Spec.Tasks))
@@ -155,6 +165,8 @@ func (r *DispatcherReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			now := metav1.Now()
 			ts.AssignedAt = &now
 			tg.Status.TaskStatuses[taskID] = ts
+			dispatched[taskID] = ts
+			anyDispatched = true
 			totalDispatched++
 			inFlight++
 			pendingTasks--
@@ -163,10 +175,19 @@ func (r *DispatcherReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				fmt.Sprintf("Task %s dispatched to %s", taskID, agentSpecName))
 		}
 
-		// Update TaskGraph status after dispatching.
-		tg.Status.LastDispatchedAt = func() *metav1.Time { t := metav1.Now(); return &t }()
-		if err := r.Status().Update(ctx, tg); err != nil {
-			logger.Error(err, "failed to update TaskGraph status", "taskGraph", tg.Name)
+		// Skip the TaskGraph status write entirely when we didn't dispatch
+		// anything from this graph in this reconcile. Avoids the hot etcd
+		// loop the original unconditional update produced. H6.
+		if !anyDispatched {
+			continue
+		}
+
+		// Re-apply our dispatched transitions onto a fresh copy of the
+		// TaskGraph under retry-on-conflict so concurrent status writes
+		// from the TaskGraph controller (e.g. an eval-gate transition
+		// landing on a different taskID) don't get overwritten.
+		if err := r.persistDispatchedTransitions(ctx, tg.Namespace, tg.Name, dispatched); err != nil {
+			logger.Error(err, "failed to persist dispatched transitions", "taskGraph", tg.Name)
 		}
 	}
 
@@ -361,6 +382,41 @@ func (r *DispatcherReconciler) deliverTask(ctx context.Context, mailbox *karov1a
 	}
 
 	return nil
+}
+
+// persistDispatchedTransitions merges our `Open -> Dispatched` transitions
+// into a freshly-fetched TaskGraph status, retrying on conflict. Each
+// transition is applied only if the on-disk task is still in Open phase --
+// if another controller has already moved it (e.g. the user manually
+// transitioned it to Closed, or the TaskGraph controller flipped it on a
+// retry), we skip that taskID rather than clobber the other writer.
+func (r *DispatcherReconciler) persistDispatchedTransitions(ctx context.Context, ns, name string, dispatched map[string]karov1alpha1.TaskRuntimeState) error {
+	if len(dispatched) == 0 {
+		return nil
+	}
+	return retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+		var fresh karov1alpha1.TaskGraph
+		if err := r.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, &fresh); err != nil {
+			return err
+		}
+		if fresh.Status.TaskStatuses == nil {
+			fresh.Status.TaskStatuses = map[string]karov1alpha1.TaskRuntimeState{}
+		}
+		changed := false
+		for id, want := range dispatched {
+			cur, ok := fresh.Status.TaskStatuses[id]
+			if !ok || cur.Phase == karov1alpha1.TaskPhaseOpen {
+				fresh.Status.TaskStatuses[id] = want
+				changed = true
+			}
+		}
+		if !changed {
+			return nil
+		}
+		now := metav1.Now()
+		fresh.Status.LastDispatchedAt = &now
+		return r.Status().Update(ctx, &fresh)
+	})
 }
 
 // taskAssignmentMessageID is the deterministic dedup key for a task
