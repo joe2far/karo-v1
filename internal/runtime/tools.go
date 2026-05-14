@@ -437,9 +437,22 @@ func (h *ToolHandler) queryMemory(ctx context.Context, args json.RawMessage) (js
 		return nil, fmt.Errorf("no MemoryStore found: %w", err)
 	}
 
-	// Read memories from the MemoryStore's annotations (CRD-backed storage).
-	// For production backends (mem0, redis, pgvector), the annotations store
-	// is a fallback; the controller would integrate with the actual backend.
+	// Real-backend path: mem0. The call returns (nil, nil) when the
+	// backend isn't mem0 so we transparently fall back to the
+	// annotation-store path below for inmemory / redis / pgvector
+	// (the redis + pgvector adapters are tracked as v1beta1 work).
+	if mems, err := callMem0Query(ctx, h.client, h.namespace, memoryStore, h.agentSpec, params.Query, params.Limit); err != nil {
+		return nil, fmt.Errorf("mem0 query: %w", err)
+	} else if mems != nil {
+		return json.Marshal(map[string]interface{}{
+			"memories":    mems,
+			"memoryStore": memoryStore.Name,
+			"backend":     "mem0",
+		})
+	}
+
+	// Annotation-store fallback (inmemory backend, or any backend whose
+	// adapter is not yet implemented).
 	memories := h.readMemoriesFromStore(memoryStore, params.Categories, params.Query, params.Limit)
 
 	return json.Marshal(map[string]interface{}{
@@ -468,6 +481,19 @@ func (h *ToolHandler) storeMemory(ctx context.Context, args json.RawMessage) (js
 	// Check max memories limit.
 	if memoryStore.Spec.MaxMemories > 0 && memoryStore.Status.MemoryCount >= memoryStore.Spec.MaxMemories {
 		return nil, fmt.Errorf("memory store %s has reached max capacity (%d)", memoryStore.Name, memoryStore.Spec.MaxMemories)
+	}
+
+	// Real-backend path: mem0. Returns ("", nil) for non-mem0 backends so
+	// the annotation-store fallback below runs.
+	if mem0ID, err := callMem0Store(ctx, h.client, h.namespace, memoryStore, h.agentSpec, params.Content, params.Category, params.Metadata); err != nil {
+		return nil, fmt.Errorf("mem0 store: %w", err)
+	} else if mem0ID != "" {
+		return json.Marshal(map[string]interface{}{
+			"memoryId":    mem0ID,
+			"stored":      true,
+			"memoryStore": memoryStore.Name,
+			"backend":     "mem0",
+		})
 	}
 
 	// Store memory entry as an annotation on the MemoryStore CRD.

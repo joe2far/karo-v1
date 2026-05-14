@@ -40,7 +40,11 @@ func (r *MemoryStoreReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	// Handle deletion.
+	// Handle deletion. The memory annotations the runtime store-memory
+	// tool writes live on the MemoryStore object itself, so they go away
+	// with the object. Real-backend deletion (mem0 / pgvector) is the
+	// responsibility of the backend's own lifecycle today; the spec
+	// notes a future backend-lifecycle hook in the v1beta1 roadmap.
 	if !memoryStore.DeletionTimestamp.IsZero() {
 		if controllerutil.ContainsFinalizer(&memoryStore, memoryStoreFinalizer) {
 			controllerutil.RemoveFinalizer(&memoryStore, memoryStoreFinalizer)

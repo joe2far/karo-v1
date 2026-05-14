@@ -194,6 +194,7 @@ type EvalResult struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Tasks",type=integer,JSONPath=`.status.totalTasks`
@@ -207,6 +208,7 @@ type TaskGraph struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 type TaskGraphList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`

@@ -41,9 +41,16 @@ func (r *AgentPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	// Handle deletion.
+	// Handle deletion: clean up the compiled policy ConfigMaps before
+	// removing the finalizer so a `kubectl delete agentpolicy` does not
+	// leak karo-policy-* ConfigMaps in the namespace.
 	if !agentPolicy.DeletionTimestamp.IsZero() {
 		if controllerutil.ContainsFinalizer(&agentPolicy, agentPolicyFinalizer) {
+			if r.PolicyCompiler != nil {
+				if err := r.PolicyCompiler.CleanupForAgentPolicy(ctx, &agentPolicy); err != nil {
+					return ctrl.Result{}, err
+				}
+			}
 			controllerutil.RemoveFinalizer(&agentPolicy, agentPolicyFinalizer)
 			if err := r.Update(ctx, &agentPolicy); err != nil {
 				return ctrl.Result{}, err

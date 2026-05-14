@@ -115,6 +115,35 @@ func GetPolicyConfigMapName(agentSpecName string) string {
 	return fmt.Sprintf("karo-policy-%s", agentSpecName)
 }
 
+// CleanupForAgentPolicy deletes every karo-policy-* ConfigMap whose ownerRefs
+// include the given AgentPolicy. The AgentPolicy controller calls this in
+// its finalizer so deleting an AgentPolicy does not leak the ConfigMaps the
+// compiler wrote. Caller's RBAC must allow configmaps delete in the
+// AgentPolicy's namespace.
+func (pc *PolicyCompiler) CleanupForAgentPolicy(ctx context.Context, ap *karov1alpha1.AgentPolicy) error {
+	var cms corev1.ConfigMapList
+	if err := pc.client.List(ctx, &cms, client.InNamespace(ap.Namespace)); err != nil {
+		return err
+	}
+	for i := range cms.Items {
+		cm := &cms.Items[i]
+		owned := false
+		for _, ref := range cm.OwnerReferences {
+			if ref.UID == ap.UID {
+				owned = true
+				break
+			}
+		}
+		if !owned {
+			continue
+		}
+		if err := pc.client.Delete(ctx, cm); client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("delete configmap %s/%s: %w", cm.Namespace, cm.Name, err)
+		}
+	}
+	return nil
+}
+
 // findMatchingPolicy finds the AgentPolicy whose targetSelector matches the AgentSpec's labels.
 func (pc *PolicyCompiler) findMatchingPolicy(ctx context.Context, agentSpec *karov1alpha1.AgentSpec) (*karov1alpha1.AgentPolicy, error) {
 	var policies karov1alpha1.AgentPolicyList

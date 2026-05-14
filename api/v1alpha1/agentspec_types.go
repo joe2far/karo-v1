@@ -129,6 +129,7 @@ type AgentSpecStatus struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Active",type=integer,JSONPath=`.status.activeInstances`
@@ -140,6 +141,7 @@ type AgentSpec struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 type AgentSpecList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`

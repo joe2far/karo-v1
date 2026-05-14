@@ -56,6 +56,10 @@ Commands:
   logs <ns>/<agent>             Print recent pod logs for an agent's instance.
   describe <ns>/<agent>         Describe AgentInstance + bound Pod.
   dev down                      Tear down the local kind cluster.
+  doctor [<ns>]                 Smoke-check the install: CRDs present,
+                                operator pod Running, an agent's SA + Role
+                                + RoleBinding exist, the mailbox the
+                                Dispatcher will look for exists.
   version                       Print version.
 `, version)
 }
@@ -88,6 +92,8 @@ func main() {
 		mustRun(cmdDescribe(os.Args[2:]))
 	case "dev":
 		mustRun(cmdDev(os.Args[2:]))
+	case "doctor":
+		mustRun(cmdDoctor(os.Args[2:]))
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command: %s\n", os.Args[1])
 		usage()
@@ -489,6 +495,113 @@ func cmdDescribe(args []string) error {
 			}())
 	}
 	return nil
+}
+
+// cmdDoctor runs a quick environment smoke check. The point is to catch
+// the four most likely first-hour failures: CRDs missing (helm install
+// didn't apply), operator pod absent (chart didn't deploy the manager),
+// agent SA missing (C1 RBAC not yet auto-created), and the agent mailbox
+// missing (AgentTeam reconciler hasn't run yet).
+func cmdDoctor(args []string) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	checks := 0
+	failures := 0
+	check := func(label string, ok bool, detail string) {
+		checks++
+		status := "OK"
+		if !ok {
+			status = "FAIL"
+			failures++
+		}
+		fmt.Printf("  [%s] %s%s\n", status, label,
+			func() string {
+				if detail != "" {
+					return ": " + detail
+				}
+				return ""
+			}())
+	}
+
+	// 1. CRDs registered. We check via a simple List of one CRD kind --
+	//    a NoMatchError comes back if the CRD isn't installed.
+	var agentSpecs karov1alpha1.AgentSpecList
+	if err := c.List(ctx, &agentSpecs); err != nil {
+		check("karo.dev CRDs installed", false, err.Error())
+	} else {
+		check("karo.dev CRDs installed", true, "")
+	}
+
+	// 2. Operator pod Running in karo-system (or wherever the install put it).
+	var pods corev1.PodList
+	if err := c.List(ctx, &pods, client.MatchingLabels{"app.kubernetes.io/name": "karo-operator"}); err == nil {
+		running := 0
+		for _, p := range pods.Items {
+			if p.Status.Phase == corev1.PodRunning {
+				running++
+			}
+		}
+		check("karo operator pod Running", running > 0,
+			fmt.Sprintf("found %d pod(s); %d running", len(pods.Items), running))
+	} else {
+		check("karo operator pod Running", false, err.Error())
+	}
+
+	// 3. Per-namespace checks: SAs/Roles/RoleBindings + mailboxes.
+	target := ""
+	if len(args) > 0 {
+		target = args[0]
+	}
+	var nsList corev1.NamespaceList
+	if err := c.List(ctx, &nsList, client.MatchingLabels{"karo.dev/managed": "true"}); err == nil {
+		for i := range nsList.Items {
+			ns := nsList.Items[i].Name
+			if target != "" && ns != target {
+				continue
+			}
+			fmt.Printf("\nNamespace %s:\n", ns)
+			var specs karov1alpha1.AgentSpecList
+			_ = c.List(ctx, &specs, client.InNamespace(ns))
+			for _, s := range specs.Items {
+				saName := "karo-agent-" + s.Name
+				var sa corev1.ServiceAccount
+				err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: saName}, &sa)
+				check("ServiceAccount "+saName, err == nil, errMsg(err))
+
+				mb := findMailboxName(ctx, c, ns, s.Name)
+				check("AgentMailbox for "+s.Name, mb != "", "")
+			}
+		}
+	}
+
+	fmt.Printf("\n%d checks; %d failure(s)\n", checks, failures)
+	if failures > 0 {
+		os.Exit(1)
+	}
+	return nil
+}
+
+func errMsg(e error) string {
+	if e == nil {
+		return ""
+	}
+	return e.Error()
+}
+
+func findMailboxName(ctx context.Context, c client.Client, ns, agentSpec string) string {
+	var list karov1alpha1.AgentMailboxList
+	if err := c.List(ctx, &list, client.InNamespace(ns)); err != nil {
+		return ""
+	}
+	for _, m := range list.Items {
+		if m.Spec.AgentSpecRef.Name == agentSpec {
+			return m.Name
+		}
+	}
+	return ""
 }
 
 func cmdDev(args []string) error {

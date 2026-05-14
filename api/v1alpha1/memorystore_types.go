@@ -55,6 +55,7 @@ type MemoryStoreStatus struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Backend",type=string,JSONPath=`.spec.backend.type`
 // +kubebuilder:printcolumn:name="Scope",type=string,JSONPath=`.spec.scope`
@@ -67,6 +68,7 @@ type MemoryStore struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 type MemoryStoreList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`

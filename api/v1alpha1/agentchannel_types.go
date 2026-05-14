@@ -210,6 +210,7 @@ type AgentChannelStatus struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Platform",type=string,JSONPath=`.spec.platform.type`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
@@ -221,6 +222,7 @@ type AgentChannel struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 type AgentChannelList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`

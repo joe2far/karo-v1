@@ -101,6 +101,7 @@ type ModelConfigStatus struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Provider",type=string,JSONPath=`.spec.provider`
 // +kubebuilder:printcolumn:name="Model",type=string,JSONPath=`.spec.name`
@@ -113,6 +114,7 @@ type ModelConfig struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 type ModelConfigList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
