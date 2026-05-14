@@ -98,7 +98,8 @@ func msg(id string, mt karov1alpha1.MessageType) karov1alpha1.MailboxMessage {
 	}
 }
 
-func newTaskGraph(name string, tasks []karov1alpha1.Task, allowMutation bool) *karov1alpha1.TaskGraph {
+func newTaskGraph(tasks []karov1alpha1.Task, allowMutation bool) *karov1alpha1.TaskGraph {
+	const name = "g1"
 	tg := &karov1alpha1.TaskGraph{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: tNS},
 		Spec: karov1alpha1.TaskGraphSpec{
@@ -237,7 +238,7 @@ func TestAckMessage_UnknownIDReturnsError(t *testing.T) {
 // --- karo_complete_task --------------------------------------------------
 
 func TestCompleteTask_ClosesOpenTask(t *testing.T) {
-	tg := newTaskGraph("g1", []karov1alpha1.Task{
+	tg := newTaskGraph([]karov1alpha1.Task{
 		{ID: "t1", Title: "do it", Type: karov1alpha1.TaskTypeImpl, Priority: karov1alpha1.TaskPriorityMedium, AddedBy: "user"},
 	}, false)
 	h, c := newHandler(t, tg)
@@ -265,7 +266,7 @@ func TestCompleteTask_ClosesOpenTask(t *testing.T) {
 }
 
 func TestCompleteTask_TransitionsToEvalPendingWhenEvalGated(t *testing.T) {
-	tg := newTaskGraph("g1", []karov1alpha1.Task{
+	tg := newTaskGraph([]karov1alpha1.Task{
 		{
 			ID: "t1", Title: "impl", Type: karov1alpha1.TaskTypeImpl, Priority: karov1alpha1.TaskPriorityMedium, AddedBy: "user",
 			EvalGate: &karov1alpha1.EvalGate{
@@ -291,7 +292,7 @@ func TestCompleteTask_TransitionsToEvalPendingWhenEvalGated(t *testing.T) {
 }
 
 func TestCompleteTask_RejectsTerminalPhases(t *testing.T) {
-	tg := newTaskGraph("g1", []karov1alpha1.Task{
+	tg := newTaskGraph([]karov1alpha1.Task{
 		{ID: "done", Title: "done", Type: karov1alpha1.TaskTypeImpl, Priority: karov1alpha1.TaskPriorityMedium, AddedBy: "user"},
 	}, false)
 	tg.Status.TaskStatuses["done"] = karov1alpha1.TaskRuntimeState{Phase: karov1alpha1.TaskPhaseClosed}
@@ -304,7 +305,7 @@ func TestCompleteTask_RejectsTerminalPhases(t *testing.T) {
 }
 
 func TestCompleteTask_UnknownTaskID(t *testing.T) {
-	tg := newTaskGraph("g1", []karov1alpha1.Task{
+	tg := newTaskGraph([]karov1alpha1.Task{
 		{ID: "t1", Title: "x", Type: karov1alpha1.TaskTypeImpl, Priority: karov1alpha1.TaskPriorityMedium, AddedBy: "user"},
 	}, false)
 	h, _ := newHandler(t, tg)
@@ -318,7 +319,7 @@ func TestCompleteTask_UnknownTaskID(t *testing.T) {
 // --- karo_fail_task ------------------------------------------------------
 
 func TestFailTask_TransitionsToFailedWithReason(t *testing.T) {
-	tg := newTaskGraph("g1", []karov1alpha1.Task{
+	tg := newTaskGraph([]karov1alpha1.Task{
 		{ID: "t1", Title: "x", Type: karov1alpha1.TaskTypeImpl, Priority: karov1alpha1.TaskPriorityMedium, AddedBy: "user"},
 	}, false)
 	h, c := newHandler(t, tg)
@@ -341,7 +342,7 @@ func TestFailTask_TransitionsToFailedWithReason(t *testing.T) {
 // --- karo_add_task -------------------------------------------------------
 
 func TestAddTask_RejectedWhenMutationDisallowed(t *testing.T) {
-	tg := newTaskGraph("g1", []karov1alpha1.Task{
+	tg := newTaskGraph([]karov1alpha1.Task{
 		{ID: "seed", Title: "seed", Type: karov1alpha1.TaskTypeImpl, Priority: karov1alpha1.TaskPriorityMedium, AddedBy: "user"},
 	}, false /* allowMutation */)
 	h, _ := newHandler(t, tg)
@@ -356,7 +357,7 @@ func TestAddTask_RejectedWhenMutationDisallowed(t *testing.T) {
 }
 
 func TestAddTask_AppendsAllowedTask(t *testing.T) {
-	tg := newTaskGraph("g1", []karov1alpha1.Task{
+	tg := newTaskGraph([]karov1alpha1.Task{
 		{ID: "seed", Title: "seed", Type: karov1alpha1.TaskTypeImpl, Priority: karov1alpha1.TaskPriorityMedium, AddedBy: "user"},
 	}, true)
 	h, c := newHandler(t, tg)
@@ -376,7 +377,7 @@ func TestAddTask_AppendsAllowedTask(t *testing.T) {
 }
 
 func TestAddTask_RejectsDuplicateID(t *testing.T) {
-	tg := newTaskGraph("g1", []karov1alpha1.Task{
+	tg := newTaskGraph([]karov1alpha1.Task{
 		{ID: "seed", Title: "seed", Type: karov1alpha1.TaskTypeImpl, Priority: karov1alpha1.TaskPriorityMedium, AddedBy: "user"},
 	}, true)
 	h, _ := newHandler(t, tg)
@@ -388,7 +389,7 @@ func TestAddTask_RejectsDuplicateID(t *testing.T) {
 }
 
 func TestAddTask_RejectsCycleIntroduction(t *testing.T) {
-	tg := newTaskGraph("g1", []karov1alpha1.Task{
+	tg := newTaskGraph([]karov1alpha1.Task{
 		{ID: "a", Title: "a", Type: karov1alpha1.TaskTypeImpl, Priority: karov1alpha1.TaskPriorityMedium, AddedBy: "user"},
 		{ID: "b", Title: "b", Type: karov1alpha1.TaskTypeImpl, Priority: karov1alpha1.TaskPriorityMedium, AddedBy: "user", Deps: []string{"a"}},
 	}, true)
@@ -481,7 +482,7 @@ func TestAckMessage_RetriesOnConflict(t *testing.T) {
 }
 
 func TestCompleteTask_RetriesOnConflict(t *testing.T) {
-	tg := newTaskGraph("g1", []karov1alpha1.Task{
+	tg := newTaskGraph([]karov1alpha1.Task{
 		{ID: "t1", Title: "x", Type: karov1alpha1.TaskTypeImpl, Priority: karov1alpha1.TaskPriorityMedium, AddedBy: "user"},
 	}, false)
 	h := newHandlerWithInterceptor(t, failOnceWith409(t), tg)
@@ -491,7 +492,7 @@ func TestCompleteTask_RetriesOnConflict(t *testing.T) {
 }
 
 func TestFailTask_RetriesOnConflict(t *testing.T) {
-	tg := newTaskGraph("g1", []karov1alpha1.Task{
+	tg := newTaskGraph([]karov1alpha1.Task{
 		{ID: "t1", Title: "x", Type: karov1alpha1.TaskTypeImpl, Priority: karov1alpha1.TaskPriorityMedium, AddedBy: "user"},
 	}, false)
 	h := newHandlerWithInterceptor(t, failOnceWith409(t), tg)
@@ -501,7 +502,7 @@ func TestFailTask_RetriesOnConflict(t *testing.T) {
 }
 
 func TestAddTask_RetriesOnConflict(t *testing.T) {
-	tg := newTaskGraph("g1", []karov1alpha1.Task{
+	tg := newTaskGraph([]karov1alpha1.Task{
 		{ID: "seed", Title: "x", Type: karov1alpha1.TaskTypeImpl, Priority: karov1alpha1.TaskPriorityMedium, AddedBy: "user"},
 	}, true)
 	h := newHandlerWithInterceptor(t, failOnceWith409(t), tg)

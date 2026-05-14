@@ -175,6 +175,15 @@ func (r *DispatcherReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				dispatcher.Namespace, string(karov1alpha1.TaskPhaseOpen), string(karov1alpha1.TaskPhaseDispatched),
 			).Inc()
 
+			// Observe time from task definition (AddedAt) to mailbox
+			// delivery. This is a coarse proxy for dispatch latency --
+			// tasks blocked on deps will show higher values, which is
+			// the right behaviour for the dashboard's tail-latency panel.
+			if !task.AddedAt.IsZero() {
+				metrics.DispatchLatencySeconds.WithLabelValues(dispatcher.Namespace).
+					Observe(now.Sub(task.AddedAt.Time).Seconds())
+			}
+
 			r.Recorder.Event(&dispatcher, "Normal", "TaskDispatched",
 				fmt.Sprintf("Task %s dispatched to %s", taskID, agentSpecName))
 		}

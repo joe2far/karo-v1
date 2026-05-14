@@ -49,6 +49,11 @@ func TestRegisteredMetricsMatchDashboardNames(t *testing.T) {
 		"karo_channel_approval_duration_seconds",
 		"karo_reconcile_total",
 		"karo_reconcile_error_total",
+		"karo_taskgraph_tasks_total",
+		"karo_taskgraph_completion_percent",
+		"karo_task_duration_seconds",
+		"karo_dispatch_latency_seconds",
+		"karo_model_latency_seconds",
 	}
 
 	// Identify metric names by interrogating the package's package-level
@@ -72,6 +77,11 @@ func TestRegisteredMetricsMatchDashboardNames(t *testing.T) {
 		ChannelApprovalDurationSeconds,
 		ReconcileTotal,
 		ReconcileErrorTotal,
+		TaskGraphTasksTotal,
+		TaskGraphCompletionPercent,
+		TaskDurationSeconds,
+		DispatchLatencySeconds,
+		ModelLatencySeconds,
 	} {
 		registered[collectorName(c)] = true
 	}

@@ -105,6 +105,11 @@ func collectRegisteredMetricNames(t *testing.T) map[string]bool {
 		ChannelApprovalDurationSeconds,
 		ReconcileTotal,
 		ReconcileErrorTotal,
+		TaskGraphTasksTotal,
+		TaskGraphCompletionPercent,
+		TaskDurationSeconds,
+		DispatchLatencySeconds,
+		ModelLatencySeconds,
 	} {
 		name := collectorName(c)
 		if name == "" {
