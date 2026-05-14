@@ -224,6 +224,14 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "Skill")
 		os.Exit(1)
 	}
+	if err = (&controller.TeamBindingReconciler{
+		Client:   mgr.GetClient(),
+		Scheme:   mgr.GetScheme(),
+		Recorder: mgr.GetEventRecorderFor("teambinding-controller"),
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "TeamBinding")
+		os.Exit(1)
+	}
 	gatewayManager := channel.NewGatewayManager(mgr.GetClient())
 
 	if err = (&controller.AgentChannelReconciler{

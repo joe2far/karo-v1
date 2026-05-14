@@ -13,6 +13,12 @@ type AgentTeamSpec struct {
 	DispatcherRef   corev1.LocalObjectReference  `json:"dispatcherRef"`
 	PolicyRef       *corev1.LocalObjectReference `json:"policyRef,omitempty"`
 	LoopRef         *corev1.LocalObjectReference `json:"loopRef,omitempty"`
+	// Requires declares the logical resources this team needs a
+	// TeamBinding to supply. The cornerstone of the sharing model: a
+	// team chart can declare `requires: { models: [main], credentials:
+	// [github] }` and ship without any concrete ModelConfig / Secret;
+	// a TeamBinding in the same namespace then satisfies them.
+	Requires *TeamRequires `json:"requires,omitempty"`
 }
 
 type AgentTeamMember struct {
@@ -29,11 +35,21 @@ type TeamSharedResources struct {
 }
 
 type AgentTeamStatus struct {
+	// Phase is Ready | Degraded | Partial | Unbound. Unbound is set when
+	// spec.requires has non-optional entries no TeamBinding satisfies.
 	Phase           string             `json:"phase,omitempty"`
 	ReadyAgents     int32              `json:"readyAgents,omitempty"`
 	TotalAgents     int32              `json:"totalAgents,omitempty"`
 	ActiveInstances int32              `json:"activeInstances,omitempty"`
-	Conditions      []metav1.Condition `json:"conditions,omitempty"`
+	// BindingRef points at the TeamBinding the controller resolved for
+	// this team (the first one in the namespace whose spec.teamRef
+	// matches). Empty when no binding is present.
+	BindingRef *corev1.LocalObjectReference `json:"bindingRef,omitempty"`
+	// UnsatisfiedRequires lists "<kind>/<name>" tuples spec.requires
+	// declared but the binding has not bound. Non-optional entries here
+	// flip Phase to Unbound.
+	UnsatisfiedRequires []string           `json:"unsatisfiedRequires,omitempty"`
+	Conditions          []metav1.Condition `json:"conditions,omitempty"`
 }
 
 // +kubebuilder:object:root=true
