@@ -24,6 +24,13 @@ import (
 // +kubebuilder:rbac:groups=karo.dev,resources=evalsuites,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 
+// evalGateMaxRunAttempts bounds how many times the eval gate runner may fail
+// before the task is hard-failed. Without this, a broken judge endpoint
+// (network timeout, malformed response) would livelock the task in
+// EvalPending forever -- the periodic reconcile keeps re-running with no
+// retry budget.
+const evalGateMaxRunAttempts = 3
+
 // TaskGraphReconciler reconciles a TaskGraph object.
 type TaskGraphReconciler struct {
 	client.Client
@@ -338,14 +345,33 @@ func (r *TaskGraphReconciler) runEvalGate(ctx context.Context, tg *karov1alpha1.
 		ResultArtifact:     ts.ResultArtifactRef,
 	}
 
+	ts.EvalRunAttempts++
 	result, err := runner.Run(ctx, input)
 	if err != nil {
+		ts.EvalRunLastError = err.Error()
+		if ts.EvalRunAttempts >= evalGateMaxRunAttempts {
+			// Exhausted retry budget; fail the task hard rather than
+			// livelocking it in EvalPending forever.
+			ts.Phase = karov1alpha1.TaskPhaseFailed
+			ts.FailureNotes = fmt.Sprintf("eval runner exhausted %d retries; last error: %v",
+				evalGateMaxRunAttempts, err)
+			now := metav1.Now()
+			ts.CompletedAt = &now
+			r.Recorder.Eventf(tg, "Warning", "EvalRunExhausted",
+				"Task %s: eval runner exhausted %d retries; last error: %v",
+				taskID, evalGateMaxRunAttempts, err)
+			tg.Status.TaskStatuses[taskID] = ts
+			return
+		}
 		r.Recorder.Eventf(tg, "Warning", "EvalRunFailed",
-			"Eval run failed for task %s: %v", taskID, err)
+			"Task %s: eval run failed (attempt %d/%d): %v",
+			taskID, ts.EvalRunAttempts, evalGateMaxRunAttempts, err)
+		tg.Status.TaskStatuses[taskID] = ts
 		return
 	}
 
-	// Store the eval result.
+	// Successful run: clear the last-error and store the result.
+	ts.EvalRunLastError = ""
 	now := metav1.Now()
 	passed := result.PassRate >= task.EvalGate.MinPassRate
 	ts.EvalResult = &karov1alpha1.EvalResult{

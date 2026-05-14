@@ -129,6 +129,16 @@ type TaskRuntimeState struct {
 	ResultArtifactRef string       `json:"resultArtifactRef,omitempty"`
 	FailureNotes      string       `json:"failureNotes,omitempty"`
 	EvalResult        *EvalResult  `json:"evalResult,omitempty"`
+
+	// EvalRunAttempts counts how many times the eval gate runner has tried
+	// (and possibly failed) to produce an EvalResult for this task. Bounded
+	// by the controller's evalGateMaxRunAttempts so a broken judge endpoint
+	// can't livelock the task in EvalPending forever.
+	EvalRunAttempts int32 `json:"evalRunAttempts,omitempty"`
+	// EvalRunLastError is the most recent eval runner error (empty when
+	// the latest attempt succeeded). Surfaced so users can diagnose without
+	// reading operator logs.
+	EvalRunLastError string `json:"evalRunLastError,omitempty"`
 }
 
 type TaskPhase string
