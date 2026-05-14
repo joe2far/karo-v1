@@ -16,6 +16,12 @@ rules:
     resources: ["pods", "pods/status", "configmaps", "secrets", "events", "serviceaccounts"]
     verbs: ["*"]
 
+  # Namespace read for the stub-provider disable gate
+  # (karo.dev/disable-stub-provider annotation).
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "watch"]
+
   # Per-AgentSpec Role / RoleBinding management. The AgentInstance
   # reconciler provisions a ServiceAccount + Role + RoleBinding per
   # AgentSpec so the agent-runtime-mcp sidecar's MCP-tool calls land with

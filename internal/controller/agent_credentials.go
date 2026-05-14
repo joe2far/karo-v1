@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"strings"
 
 	karov1alpha1 "github.com/joe2far/karo/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
@@ -97,6 +98,32 @@ func modelProviderEnv(mc *karov1alpha1.ModelConfig) []corev1.EnvVar {
 				corev1.EnvVar{Name: "CLAUDE_CODE_USE_VERTEX", Value: "1"},
 				corev1.EnvVar{Name: "GOOGLE_GENAI_USE_VERTEXAI", Value: "true"},
 			)
+		}
+	case "stub":
+		// Stub provider: serialize the canned responses + default into env
+		// vars the agent-runtime-mcp sidecar (and harnesses) can short-
+		// circuit on. The harness contract is:
+		//
+		//   KARO_STUB_PROVIDER=1          marker switch
+		//   KARO_STUB_DEFAULT             default reply for unmatched task types
+		//   KARO_STUB_LATENCY_MS          simulated latency
+		//   KARO_STUB_RESPONSE_<TYPE>     per-task-type canned reply
+		//
+		// A harness that does not understand KARO_STUB_PROVIDER will still
+		// run but will hit the real model API -- which will fail because
+		// no API key is configured. The marker switch lets the harness
+		// detect stub mode without parsing ModelConfig from the API.
+		env = append(env, corev1.EnvVar{Name: "KARO_STUB_PROVIDER", Value: "1"})
+		if sc := mc.Spec.Stub; sc != nil {
+			if sc.DefaultResponse != "" {
+				env = append(env, corev1.EnvVar{Name: "KARO_STUB_DEFAULT", Value: sc.DefaultResponse})
+			}
+			if sc.LatencyMs > 0 {
+				env = append(env, corev1.EnvVar{Name: "KARO_STUB_LATENCY_MS", Value: fmt.Sprintf("%d", sc.LatencyMs)})
+			}
+			for k, v := range sc.Responses {
+				env = append(env, corev1.EnvVar{Name: "KARO_STUB_RESPONSE_" + strings.ToUpper(k), Value: v})
+			}
 		}
 	}
 	return env

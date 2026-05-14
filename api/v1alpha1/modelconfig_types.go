@@ -18,6 +18,7 @@ type ModelConfigSpec struct {
 	Endpoint     string                    `json:"endpoint,omitempty"`
 	Bedrock      *BedrockConfig            `json:"bedrock,omitempty"`
 	Vertex       *VertexConfig             `json:"vertex,omitempty"`
+	Stub         *StubConfig               `json:"stub,omitempty"`
 	Parameters   ModelParameters           `json:"parameters,omitempty"`
 	RateLimit    ModelRateLimit            `json:"rateLimit,omitempty"`
 	// GatewayRef points at a native Gateway API resource
@@ -46,6 +47,34 @@ type VertexConfig struct {
 	GCPServiceAccount string `json:"gcpServiceAccount"`
 	EndpointOverride  string `json:"endpointOverride,omitempty"`
 }
+
+// StubConfig configures a local-development-only model provider that
+// returns canned responses without making any external API call. Required
+// for `karo dev up` to work without real cloud credentials. Gated off in
+// production via the `karo.dev/disable-stub-provider: "true"` namespace
+// annotation -- the ModelConfig controller refuses to reach Ready phase
+// for a stub provider in such a namespace.
+type StubConfig struct {
+	// Responses maps a task type (e.g. "impl", "review") to the literal
+	// string the stub provider returns when that task type is dispatched.
+	// Keys are matched against TaskAssignedPayload.TaskType. Unmatched
+	// types fall through to DefaultResponse.
+	Responses map[string]string `json:"responses,omitempty"`
+	// DefaultResponse is returned when no Responses key matches the
+	// dispatched task type. Defaults to a stable placeholder if unset.
+	DefaultResponse string `json:"defaultResponse,omitempty"`
+	// LatencyMs simulates model latency so eval gates / timeouts can be
+	// exercised offline. Bounded to [0, 60000].
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=60000
+	LatencyMs int32 `json:"latencyMs,omitempty"`
+}
+
+// DisableStubProviderAnnotation is the namespace annotation that gates the
+// stub provider off in production. Setting it to "true" on a namespace
+// causes the ModelConfig controller to mark any stub-provider ModelConfig
+// in that namespace as Degraded with reason StubProviderDisabled.
+const DisableStubProviderAnnotation = "karo.dev/disable-stub-provider"
 
 type ModelParameters struct {
 	// +kubebuilder:validation:Minimum=1

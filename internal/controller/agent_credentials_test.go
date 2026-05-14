@@ -194,6 +194,44 @@ func TestModelProviderEnv_GatewayOverridesBaseURL(t *testing.T) {
 	}
 }
 
+func TestModelProviderEnv_Stub(t *testing.T) {
+	c := mc("stub", func(c *karov1alpha1.ModelConfig) {
+		c.Spec.Stub = &karov1alpha1.StubConfig{
+			Responses: map[string]string{
+				"impl":   "stub: implemented",
+				"review": "stub: LGTM",
+			},
+			DefaultResponse: "stub: ack",
+			LatencyMs:       250,
+		}
+	})
+	env := modelProviderEnv(c)
+	if got := envByName(env, "KARO_STUB_PROVIDER"); got == nil || got.Value != "1" {
+		t.Errorf("KARO_STUB_PROVIDER missing or wrong (%+v)", got)
+	}
+	if got := envByName(env, "KARO_STUB_DEFAULT"); got == nil || got.Value != "stub: ack" {
+		t.Errorf("KARO_STUB_DEFAULT missing or wrong (%+v)", got)
+	}
+	if got := envByName(env, "KARO_STUB_LATENCY_MS"); got == nil || got.Value != "250" {
+		t.Errorf("KARO_STUB_LATENCY_MS missing or wrong (%+v)", got)
+	}
+	if got := envByName(env, "KARO_STUB_RESPONSE_IMPL"); got == nil || got.Value != "stub: implemented" {
+		t.Errorf("KARO_STUB_RESPONSE_IMPL missing or wrong (%+v)", got)
+	}
+	if got := envByName(env, "KARO_STUB_RESPONSE_REVIEW"); got == nil {
+		t.Errorf("KARO_STUB_RESPONSE_REVIEW missing")
+	}
+}
+
+func TestModelProviderEnv_Stub_DefaultOnly(t *testing.T) {
+	// Marker switch present even when no Responses or default are set.
+	c := mc("stub", nil)
+	env := modelProviderEnv(c)
+	if got := envByName(env, "KARO_STUB_PROVIDER"); got == nil || got.Value != "1" {
+		t.Errorf("KARO_STUB_PROVIDER must always be set under provider=stub")
+	}
+}
+
 func TestValidateProviderForCredentials(t *testing.T) {
 	cases := []struct {
 		name    string
