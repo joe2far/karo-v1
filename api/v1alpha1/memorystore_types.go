@@ -19,7 +19,13 @@ type MemoryStoreSpec struct {
 }
 
 type MemoryBackend struct {
-	// +kubebuilder:validation:Enum=inmemory;mem0;redis;pgvector
+	// Backend store implementation. `inmemory` is a single-pod, non-durable
+	// store useful for tests; `mem0`, `redis`, `pgvector` are external
+	// vector stores; `custom` lets a future adapter ship without an
+	// enum bump. Note: the redis/pgvector adapters are not yet implemented;
+	// the spec doc tracks them under the spec/runtime backend matrix.
+	//
+	// +kubebuilder:validation:Enum=inmemory;mem0;redis;pgvector;custom
 	Type string      `json:"type"`
 	Mem0 *Mem0Config `json:"mem0,omitempty"`
 }

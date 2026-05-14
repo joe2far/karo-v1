@@ -80,6 +80,9 @@ spec:
                     enum:
                     - pull
                     - push
+                    - polling
+                    - webhook
+                    - env-inject
                     type: string
                 required:
                 - type

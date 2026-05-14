@@ -5,10 +5,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// +kubebuilder:validation:XValidation:rule="self.provider in ['anthropic','openai','bedrock','vertex']",message="provider must be one of: anthropic, openai, bedrock, vertex"
-// +kubebuilder:validation:XValidation:rule="self.provider != 'bedrock' || has(self.bedrock)",message="bedrock config is required when provider is bedrock"
-// +kubebuilder:validation:XValidation:rule="self.provider != 'vertex' || has(self.vertex)",message="vertex config is required when provider is vertex"
-// +kubebuilder:validation:XValidation:rule="self.provider in ['bedrock','vertex'] || has(self.apiKeySecret)",message="apiKeySecret is required for anthropic and openai providers"
+// +kubebuilder:validation:XValidation:rule="self.provider in ['anthropic','openai','bedrock','aws-bedrock','vertex','google-vertex','ollama','stub']",message="provider must be one of: anthropic, openai, bedrock (aws-bedrock), vertex (google-vertex), ollama, stub"
+// +kubebuilder:validation:XValidation:rule="!(self.provider in ['bedrock','aws-bedrock']) || has(self.bedrock)",message="bedrock config is required when provider is bedrock"
+// +kubebuilder:validation:XValidation:rule="!(self.provider in ['vertex','google-vertex']) || has(self.vertex)",message="vertex config is required when provider is vertex"
+// +kubebuilder:validation:XValidation:rule="(self.provider in ['bedrock','aws-bedrock','vertex','google-vertex','ollama','stub']) || has(self.apiKeySecret)",message="apiKeySecret is required for anthropic and openai providers"
 type ModelConfigSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	Provider string `json:"provider"`
