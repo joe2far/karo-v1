@@ -51,6 +51,7 @@ type DispatcherStatus struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Mode",type=string,JSONPath=`.spec.mode`
 // +kubebuilder:printcolumn:name="Dispatched",type=integer,JSONPath=`.status.totalDispatched`
@@ -63,6 +64,7 @@ type Dispatcher struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 type DispatcherList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`

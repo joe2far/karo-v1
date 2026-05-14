@@ -248,16 +248,15 @@ kubectl get certificate -A
 kubectl describe certificate -n karo-system karo-webhook-cert
 ```
 
-If you want to skip webhooks entirely for a quick spec check, install with:
+**As of v0.4.0-alpha** the operator binary does not yet register admission
+webhook handlers, so the Helm chart defaults `webhook.enabled=false` --
+this whole section is only relevant if you want to experiment with the
+chart's webhook plumbing for a future release. If you flip it on you
+will need to also create a cert-manager `Certificate` for the
+`<release>-webhook-cert` secret yourself.
 
-```bash
-helm upgrade --install karo charts/karo -n karo-system --create-namespace \
-  -f hack/local/values-local.yaml \
-  --set webhook.enabled=false \
-  --set image.tag=local
-```
-
-(Validation is then only the CRD's OpenAPI schema, not the operator's logic.)
+(Validation today is the CRD's OpenAPI schema plus controller-level
+checks that surface as Conditions + Events.)
 
 ### Agent pods stuck `Pending`
 

@@ -3,6 +3,8 @@ package controller
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -245,6 +247,14 @@ func (r *AgentChannelReconciler) checkSecretExists(ctx context.Context, namespac
 	return nil
 }
 
+// Approval verdict strings, matching the +kubebuilder:validation:Enum on
+// TaskRuntimeState.ApprovalVerdict. Centralized so the annotation parser,
+// timeout path, and resolution path all read from the same source.
+const (
+	approvalVerdictApprove = "approve"
+	approvalVerdictReject  = "reject"
+)
+
 func (r *AgentChannelReconciler) handleApprovalTasks(ctx context.Context, ch *karov1alpha1.AgentChannel) {
 	logger := log.FromContext(ctx)
 
@@ -254,10 +264,51 @@ func (r *AgentChannelReconciler) handleApprovalTasks(ctx context.Context, ch *ka
 		return
 	}
 
+	// Approval timeout: defaults to 0 (no timeout). When non-zero, an
+	// AwaitingApproval task older than this duration triggers the
+	// configured onTimeout policy.
+	var timeout time.Duration
+	if mins := ch.Spec.Approvals.TimeoutMinutes; mins > 0 {
+		timeout = time.Duration(mins) * time.Minute
+	}
+	onTimeout := ch.Spec.Approvals.OnTimeout
+	if onTimeout == "" {
+		onTimeout = "block"
+	}
+
 	var pendingApprovals int32
 	for i := range taskGraphs.Items {
 		tg := &taskGraphs.Items[i]
 		updated := false
+		// First pass: ingest annotation-based verdicts into TaskRuntimeState
+		// so the rest of the loop sees them. The annotation contract is
+		// karo.dev/approval-<taskID>="approve|reject: <notes>" -- any
+		// external system (Slack bot, kubectl, GitHub Action) can write
+		// this without touching status.
+		for taskID, ts := range tg.Status.TaskStatuses {
+			if ts.Phase != karov1alpha1.TaskPhaseAwaitingApproval {
+				continue
+			}
+			if ts.ApprovalVerdict != "" {
+				continue
+			}
+			ann, ok := tg.Annotations[karov1alpha1.ApprovalAnnotationPrefix+taskID]
+			if !ok {
+				continue
+			}
+			verdict, notes := parseApprovalAnnotation(ann)
+			if verdict == "" {
+				continue
+			}
+			ts.ApprovalVerdict = verdict
+			ts.ApprovalNotes = notes
+			now := metav1.Now()
+			ts.ApprovalDecidedAt = &now
+			ts.ApprovalDecidedBy = "annotation"
+			tg.Status.TaskStatuses[taskID] = ts
+			updated = true
+		}
+
 		for _, task := range tg.Spec.Tasks {
 			if task.Type != karov1alpha1.TaskTypeApproval {
 				continue
@@ -266,7 +317,9 @@ func (r *AgentChannelReconciler) handleApprovalTasks(ctx context.Context, ch *ka
 			if !exists {
 				continue
 			}
-			if ts.Phase == karov1alpha1.TaskPhaseOpen {
+
+			switch ts.Phase {
+			case karov1alpha1.TaskPhaseOpen:
 				ts.Phase = karov1alpha1.TaskPhaseAwaitingApproval
 				now := metav1.Now()
 				ts.AssignedAt = &now
@@ -277,8 +330,60 @@ func (r *AgentChannelReconciler) handleApprovalTasks(ctx context.Context, ch *ka
 				r.Recorder.Eventf(ch, "Normal", "ApprovalRequested",
 					"Approval task %s from TaskGraph %s posted to %s channel",
 					task.ID, tg.Name, ch.Spec.Platform.Type)
-			} else if ts.Phase == karov1alpha1.TaskPhaseAwaitingApproval {
-				pendingApprovals++
+
+			case karov1alpha1.TaskPhaseAwaitingApproval:
+				// Resolution path: verdict present -> close or fail.
+				if ts.ApprovalVerdict != "" {
+					switch ts.ApprovalVerdict {
+					case approvalVerdictApprove:
+						ts.Phase = karov1alpha1.TaskPhaseClosed
+						now := metav1.Now()
+						ts.CompletedAt = &now
+						r.Recorder.Eventf(ch, "Normal", "ApprovalGranted",
+							"Approval task %s/%s granted by %s",
+							tg.Name, task.ID, ts.ApprovalDecidedBy)
+					case approvalVerdictReject:
+						ts.Phase = karov1alpha1.TaskPhaseFailed
+						now := metav1.Now()
+						ts.CompletedAt = &now
+						ts.FailureNotes = strings.TrimSpace("rejected by " + ts.ApprovalDecidedBy + ": " + ts.ApprovalNotes)
+						r.Recorder.Eventf(ch, "Warning", "ApprovalRejected",
+							"Approval task %s/%s rejected: %s",
+							tg.Name, task.ID, ts.ApprovalNotes)
+					}
+					tg.Status.TaskStatuses[task.ID] = ts
+					updated = true
+					continue
+				}
+
+				// Timeout path.
+				if timeout > 0 && ts.AssignedAt != nil &&
+					time.Since(ts.AssignedAt.Time) > timeout {
+					switch onTimeout {
+					case "auto-approve":
+						ts.ApprovalVerdict = approvalVerdictApprove
+						ts.ApprovalDecidedBy = "timeout"
+						ts.ApprovalNotes = "auto-approved on timeout"
+						now := metav1.Now()
+						ts.ApprovalDecidedAt = &now
+						ts.Phase = karov1alpha1.TaskPhaseClosed
+						ts.CompletedAt = &now
+						r.Recorder.Eventf(ch, "Warning", "ApprovalAutoApproved",
+							"Approval task %s/%s auto-approved after %v",
+							tg.Name, task.ID, timeout)
+					case "escalate":
+						r.Recorder.Eventf(ch, "Warning", "ApprovalEscalated",
+							"Approval task %s/%s overdue (waiting %v); manual action required",
+							tg.Name, task.ID, time.Since(ts.AssignedAt.Time))
+						pendingApprovals++
+					default: // block
+						pendingApprovals++
+					}
+					tg.Status.TaskStatuses[task.ID] = ts
+					updated = true
+				} else {
+					pendingApprovals++
+				}
 			}
 		}
 		if updated {
@@ -289,6 +394,25 @@ func (r *AgentChannelReconciler) handleApprovalTasks(ctx context.Context, ch *ka
 	}
 
 	ch.Status.PendingApprovals = pendingApprovals
+}
+
+// parseApprovalAnnotation parses a value of the form "approve: <notes>"
+// or "reject: <notes>" (or just "approve" / "reject" without notes).
+// Unknown verbs return verdict="".
+func parseApprovalAnnotation(s string) (verdict, notes string) {
+	s = strings.TrimSpace(s)
+	verbBase := s
+	if i := strings.Index(s, ":"); i >= 0 {
+		verbBase = strings.TrimSpace(s[:i])
+		notes = strings.TrimSpace(s[i+1:])
+	}
+	switch strings.ToLower(verbBase) {
+	case approvalVerdictApprove, "approved":
+		return approvalVerdictApprove, notes
+	case approvalVerdictReject, "rejected", "deny":
+		return approvalVerdictReject, notes
+	}
+	return "", ""
 }
 
 func (r *AgentChannelReconciler) SetupWithManager(mgr ctrl.Manager) error {

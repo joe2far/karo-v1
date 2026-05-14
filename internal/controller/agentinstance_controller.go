@@ -14,10 +14,13 @@ import (
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	karov1alpha1 "github.com/joe2far/karo/api/v1alpha1"
 	gitinjector "github.com/joe2far/karo/internal/git"
+	"github.com/joe2far/karo/internal/metrics"
 	"github.com/joe2far/karo/internal/policy"
 )
 
@@ -33,6 +36,8 @@ import (
 // +kubebuilder:rbac:groups=karo.dev,resources=agentmailboxes,verbs=get;list;watch
 // +kubebuilder:rbac:groups=karo.dev,resources=agentmailboxes/status,verbs=get
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=get;list;watch;create;update;patch;delete
 
 // EffectiveBindings holds the resolved resource references for an AgentInstance,
 // combining AgentSpec-level refs with AgentTeam shared resources as fallback.
@@ -41,6 +46,30 @@ type EffectiveBindings struct {
 	MemoryRef       string
 	ToolSetRef      string
 	SandboxClassRef string
+
+	// RuntimeClassName is resolved from the referenced SandboxClass at bind
+	// time so buildPod can stamp it onto Pod.Spec.RuntimeClassName. Without
+	// this, gVisor/Kata isolation declared in a SandboxClass would not apply.
+	RuntimeClassName string
+
+	// ServiceAccountName is the per-AgentSpec SA the operator ensures via
+	// EnsureAgentRBAC. buildPod stamps this onto Pod.Spec.ServiceAccountName
+	// so the sidecar's MCP tools have the karo.dev/* verbs they need.
+	ServiceAccountName string
+
+	// ModelConfig is the fully resolved ModelConfig for the agent. buildPod
+	// reads its provider, apiKeySecret, bedrock/vertex blocks, and gateway
+	// resolvedEndpoint to inject the right env vars onto the agent
+	// container. nil if the AgentSpec's modelConfigRef can't be resolved.
+	ModelConfig *karov1alpha1.ModelConfig
+
+	// MailboxName is the actual AgentMailbox name for this AgentSpec,
+	// resolved by spec.agentSpecRef. Avoids the legacy "{agentSpec}-mailbox"
+	// vs AgentTeam's "{team}-{agentSpec}-mailbox" naming disagreement.
+	// Falls back to the legacy "{agentSpec}-mailbox" when no mailbox has
+	// been created yet so the sidecar's KARO_MAILBOX env still resolves
+	// once the AgentTeam reconciler finishes its first pass.
+	MailboxName string
 }
 
 // AgentInstanceReconciler reconciles a AgentInstance object
@@ -56,11 +85,8 @@ func (r *AgentInstanceReconciler) handleOnDemandStart(ctx context.Context, insta
 		return ctrl.Result{}, false, nil
 	}
 
-	mailboxName := fmt.Sprintf("%s-mailbox", agentSpec.Name)
-	var mailbox karov1alpha1.AgentMailbox
-	mailboxKey := types.NamespacedName{Name: mailboxName, Namespace: instance.Namespace}
-
-	if err := r.Get(ctx, mailboxKey, &mailbox); err != nil {
+	mailbox := FindMailboxForAgent(ctx, r.Client, instance.Namespace, agentSpec.Name)
+	if mailbox == nil {
 		if instance.Status.Phase == "" || instance.Status.Phase == karov1alpha1.AgentInstancePhasePending {
 			instance.Status.Phase = karov1alpha1.AgentInstancePhaseHibernated
 			setCondition(&instance.Status.Conditions, metav1.Condition{
@@ -204,6 +230,37 @@ func (r *AgentInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		logger.Error(err, "failed to resolve effective bindings")
 	}
 
+	// Surface a config-level error before we provision RBAC -- e.g.
+	// provider=bedrock but no spec.bedrock block. We still proceed to create
+	// the SA so the user can fix the ModelConfig in place, but the event
+	// makes the problem visible without having to read agent-container logs.
+	var modelConfig *karov1alpha1.ModelConfig
+	if bindings != nil {
+		modelConfig = bindings.ModelConfig
+	}
+	if err := validateProviderForCredentials(modelConfig); err != nil {
+		r.Recorder.Eventf(&instance, corev1.EventTypeWarning, "ModelConfigInvalid",
+			"%v", err)
+	}
+
+	// Ensure the per-AgentSpec ServiceAccount + Role + RoleBinding exist
+	// before we create the pod, so the agent-runtime-mcp sidecar's MCP tool
+	// calls land with karo.dev/* permissions instead of the namespace default
+	// SA's empty permission set. The SA also receives provider-specific
+	// annotations (IRSA arn for Bedrock, Workload Identity for Vertex) so
+	// cloud SDKs in the agent container can exchange the projected token.
+	saAnnotations := modelProviderSAAnnotations(modelConfig)
+	saName, err := EnsureAgentRBAC(ctx, r.Client, r.Scheme, &agentSpec, saAnnotations)
+	if err != nil {
+		logger.Error(err, "unable to ensure agent RBAC")
+		r.Recorder.Eventf(&instance, corev1.EventTypeWarning, "AgentRBACFailed",
+			"Failed to ensure ServiceAccount/Role/RoleBinding: %v", err)
+		return ctrl.Result{}, err
+	}
+	if bindings != nil {
+		bindings.ServiceAccountName = saName
+	}
+
 	// OnDemand startPolicy: do not create a pod until there are pending mailbox messages.
 	if result, handled, err := r.handleOnDemandStart(ctx, &instance, &agentSpec); handled {
 		return result, err
@@ -281,10 +338,38 @@ func (r *AgentInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	}
 	setCondition(&instance.Status.Conditions, condition)
 
+	// Emit metrics for the dashboard's context-token + agent-instance
+	// gauges. agent_instances_total is a per-phase gauge: reset our own
+	// label combination each reconcile so a phase transition deletes the
+	// previous phase's label count for this instance.
+	metrics.AgentContextTokensUsed.WithLabelValues(instance.Namespace, instance.Name).
+		Set(float64(instance.Status.ContextTokensUsed))
+	if max := agentSpec.Spec.MaxContextTokens; max > 0 {
+		metrics.AgentContextTokensMax.WithLabelValues(instance.Namespace, instance.Name).
+			Set(float64(max))
+	}
+	// Clear any stale phase label for this instance and set the current
+	// one to 1. Cardinality stays bounded by (live instances * phases).
+	for _, p := range []karov1alpha1.AgentInstancePhase{
+		karov1alpha1.AgentInstancePhasePending,
+		karov1alpha1.AgentInstancePhaseRunning,
+		karov1alpha1.AgentInstancePhaseIdle,
+		karov1alpha1.AgentInstancePhaseHibernated,
+		karov1alpha1.AgentInstancePhaseTerminated,
+	} {
+		if p == instance.Status.Phase {
+			metrics.AgentInstancesTotal.WithLabelValues(instance.Namespace, agentSpec.Name, string(p)).Set(1)
+		} else {
+			metrics.AgentInstancesTotal.DeleteLabelValues(instance.Namespace, agentSpec.Name, string(p))
+		}
+	}
+
 	if err := r.Status().Update(ctx, &instance); err != nil {
 		logger.Error(err, "unable to update AgentInstance status")
+		metrics.ReconcileErrorTotal.WithLabelValues("AgentInstance").Inc()
 		return ctrl.Result{}, err
 	}
+	metrics.ReconcileTotal.WithLabelValues("AgentInstance", "success").Inc()
 
 	logger.Info("reconciled AgentInstance", "phase", instance.Status.Phase, "pod", podName)
 	return ctrl.Result{}, nil
@@ -330,6 +415,36 @@ func (r *AgentInstanceReconciler) resolveEffectiveBindings(ctx context.Context, 
 		bindings.SandboxClassRef = team.Spec.SharedResources.SandboxClassRef.Name
 	}
 
+	if bindings.SandboxClassRef != "" {
+		var sc karov1alpha1.SandboxClass
+		if err := r.Get(ctx, types.NamespacedName{Name: bindings.SandboxClassRef, Namespace: agentSpec.Namespace}, &sc); err == nil {
+			bindings.RuntimeClassName = sc.Spec.RuntimeClassName
+		}
+		// If the SandboxClass is missing we degrade rather than block pod
+		// creation; the SandboxClass controller will surface the gap.
+	}
+
+	if bindings.ModelConfigRef != "" {
+		var mc karov1alpha1.ModelConfig
+		if err := r.Get(ctx, types.NamespacedName{Name: bindings.ModelConfigRef, Namespace: agentSpec.Namespace}, &mc); err == nil {
+			bindings.ModelConfig = &mc
+		}
+		// Missing ModelConfig is a real problem -- the AgentSpec reconciler
+		// already gates AgentSpec readiness on it. We let pod build proceed
+		// here so the user can see the pod come up and the readiness signal
+		// flow back through the AgentSpec/AgentInstance conditions.
+	}
+
+	// Resolve the mailbox name by AgentSpec ref so we agree with whichever
+	// name the AgentTeam reconciler picked. Fall back to the legacy default
+	// when no mailbox exists yet (AgentTeam reconcile is async; the
+	// AgentInstance reconciler may run first on a cold cluster).
+	if mb := FindMailboxForAgent(ctx, r.Client, agentSpec.Namespace, agentSpec.Name); mb != nil {
+		bindings.MailboxName = mb.Name
+	} else {
+		bindings.MailboxName = MailboxName("", "", agentSpec.Name)
+	}
+
 	return bindings, nil
 }
 
@@ -356,6 +471,12 @@ func (r *AgentInstanceReconciler) buildPod(instance *karov1alpha1.AgentInstance,
 		"karo.dev/agent-instance": instance.Name,
 		"karo.dev/agent-spec":     agentSpec.Name,
 	}
+	// The SandboxClass NetworkPolicy selector matches this label; without
+	// it, egress restrictions declared by SandboxClass would never apply
+	// to the pod.
+	if bindings != nil && bindings.SandboxClassRef != "" {
+		labels["karo.dev/sandbox-class"] = bindings.SandboxClassRef
+	}
 
 	// Build environment variables
 	envVars := []corev1.EnvVar{
@@ -376,6 +497,12 @@ func (r *AgentInstanceReconciler) buildPod(instance *karov1alpha1.AgentInstance,
 		if bindings.SandboxClassRef != "" {
 			envVars = append(envVars, corev1.EnvVar{Name: "KARO_SANDBOX_CLASS", Value: bindings.SandboxClassRef})
 		}
+		// Provider-specific model env: ANTHROPIC_API_KEY / OPENAI_API_KEY
+		// (valueFrom: secretKeyRef), AWS_REGION + AWS_BEDROCK_MODEL_ID for
+		// Bedrock, CLOUD_ML_REGION + ANTHROPIC_VERTEX_PROJECT_ID for Vertex,
+		// plus the gateway-resolved base URL when gatewayRef is in use.
+		// Without this every harness errors at the first model call.
+		envVars = append(envVars, modelProviderEnv(bindings.ModelConfig)...)
 	}
 
 	// Main agent container
@@ -387,10 +514,13 @@ func (r *AgentInstanceReconciler) buildPod(instance *karov1alpha1.AgentInstance,
 	}
 
 	// MCP sidecar container
-	mailboxName := fmt.Sprintf("%s-mailbox", agentSpec.Name)
+	mailboxName := MailboxName("", "", agentSpec.Name)
+	if bindings != nil && bindings.MailboxName != "" {
+		mailboxName = bindings.MailboxName
+	}
 	sidecar := corev1.Container{
 		Name:  "agent-runtime-mcp",
-		Image: "ghcr.io/karo-dev/agent-runtime-mcp:latest",
+		Image: AgentRuntimeMCPImage(),
 		Ports: []corev1.ContainerPort{
 			{Name: "debug", ContainerPort: 9091, Protocol: corev1.ProtocolTCP},
 		},
@@ -487,6 +617,23 @@ func (r *AgentInstanceReconciler) buildPod(instance *karov1alpha1.AgentInstance,
 		},
 	}
 
+	// Stamp the per-AgentSpec ServiceAccount. The sidecar uses this SA's
+	// token (mounted by Kubernetes at the default path) to authenticate to
+	// the API server for its MCP-tool CRD operations. Falling back to a
+	// deterministic name lets us reconcile even if EnsureAgentRBAC failed
+	// transiently and was retried out of order.
+	if bindings != nil && bindings.ServiceAccountName != "" {
+		pod.Spec.ServiceAccountName = bindings.ServiceAccountName
+	} else {
+		pod.Spec.ServiceAccountName = AgentSAName(agentSpec.Name)
+	}
+
+	// Apply SandboxClass-selected pod runtime (e.g. gvisor, kata-containers).
+	if bindings != nil && bindings.RuntimeClassName != "" {
+		runtimeClassName := bindings.RuntimeClassName
+		pod.Spec.RuntimeClassName = &runtimeClassName
+	}
+
 	return pod
 }
 
@@ -512,5 +659,43 @@ func (r *AgentInstanceReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&karov1alpha1.AgentInstance{}).
 		Owns(&corev1.Pod{}).
+		// Watch AgentMailbox status changes so an OnDemand hibernated agent
+		// wakes promptly when its mailbox receives a message instead of
+		// depending on AgentMailbox -> AgentInstance status patching plus
+		// the default 10h watch resync. Maps a mailbox change to all
+		// AgentInstances bound to its AgentSpec in the same namespace.
+		Watches(
+			&karov1alpha1.AgentMailbox{},
+			handler.EnqueueRequestsFromMapFunc(r.mailboxToAgentInstances),
+		).
 		Complete(r)
+}
+
+// mailboxToAgentInstances returns the AgentInstances whose AgentSpec matches
+// a given AgentMailbox. Used by the AgentMailbox watch so a status-only
+// patch on the mailbox (e.g. pendingCount going from 0 to N) directly
+// enqueues the agents that should consider waking.
+func (r *AgentInstanceReconciler) mailboxToAgentInstances(ctx context.Context, obj client.Object) []reconcile.Request {
+	mailbox, ok := obj.(*karov1alpha1.AgentMailbox)
+	if !ok || mailbox.Spec.AgentSpecRef.Name == "" {
+		return nil
+	}
+	var instList karov1alpha1.AgentInstanceList
+	if err := r.List(ctx, &instList, client.InNamespace(mailbox.Namespace)); err != nil {
+		return nil
+	}
+	out := make([]reconcile.Request, 0, len(instList.Items))
+	for i := range instList.Items {
+		inst := &instList.Items[i]
+		if inst.Spec.AgentSpecRef.Name != mailbox.Spec.AgentSpecRef.Name {
+			continue
+		}
+		out = append(out, reconcile.Request{
+			NamespacedName: types.NamespacedName{
+				Name:      inst.Name,
+				Namespace: inst.Namespace,
+			},
+		})
+	}
+	return out
 }

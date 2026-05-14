@@ -16,6 +16,7 @@ import (
 	karov1alpha1 "github.com/joe2far/karo/api/v1alpha1"
 	"github.com/joe2far/karo/internal/dag"
 	"github.com/joe2far/karo/internal/eval"
+	"github.com/joe2far/karo/internal/metrics"
 )
 
 // +kubebuilder:rbac:groups=karo.dev,resources=taskgraphs,verbs=get;list;watch;create;update;patch;delete
@@ -23,6 +24,25 @@ import (
 // +kubebuilder:rbac:groups=karo.dev,resources=taskgraphs/finalizers,verbs=update
 // +kubebuilder:rbac:groups=karo.dev,resources=evalsuites,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
+
+// taskTransition stamps a phase onto the task state and emits the
+// per-transition metric. No-op when from == to (the counter is not
+// incremented; the call sites do not branch on the result).
+func taskTransition(ts *karov1alpha1.TaskRuntimeState, ns string, to karov1alpha1.TaskPhase) {
+	if ts.Phase == to {
+		return
+	}
+	from := ts.Phase
+	ts.Phase = to
+	metrics.TaskTransitionsTotal.WithLabelValues(ns, string(from), string(to)).Inc()
+}
+
+// evalGateMaxRunAttempts bounds how many times the eval gate runner may fail
+// before the task is hard-failed. Without this, a broken judge endpoint
+// (network timeout, malformed response) would livelock the task in
+// EvalPending forever -- the periodic reconcile keeps re-running with no
+// retry budget.
+const evalGateMaxRunAttempts = 3
 
 // TaskGraphReconciler reconciles a TaskGraph object.
 type TaskGraphReconciler struct {
@@ -115,11 +135,31 @@ func (r *TaskGraphReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	// Recompute aggregates.
 	r.recomputeAggregates(&tg)
 
+	// Emit metrics that the Helm chart's VMRule + Grafana dashboard
+	// already reference (karo_taskgraph_total{phase}, etc.). Doing this
+	// just before the status write keeps the gauge in sync with what we
+	// are about to write.
+	metrics.TaskGraphTotal.WithLabelValues(tg.Namespace, string(tg.Status.Phase)).Set(1)
+	if tg.Status.Phase == karov1alpha1.TaskGraphPhaseCompleted ||
+		tg.Status.Phase == karov1alpha1.TaskGraphPhaseFailed {
+		metrics.TaskGraphDurationSeconds.DeleteLabelValues(tg.Namespace, tg.Name)
+	} else if !tg.CreationTimestamp.IsZero() {
+		metrics.TaskGraphDurationSeconds.WithLabelValues(tg.Namespace, tg.Name).
+			Set(time.Since(tg.CreationTimestamp.Time).Seconds())
+	}
+	for taskID, ts := range tg.Status.TaskStatuses {
+		if ts.EvalResult != nil {
+			metrics.EvalPassRate.WithLabelValues(tg.Namespace, tg.Name, taskID).Set(ts.EvalResult.PassRate)
+		}
+	}
+
 	// Write status via status subresource.
 	if err := r.Status().Update(ctx, &tg); err != nil {
 		logger.Error(err, "unable to update TaskGraph status")
+		metrics.ReconcileErrorTotal.WithLabelValues("TaskGraph").Inc()
 		return ctrl.Result{}, err
 	}
+	metrics.ReconcileTotal.WithLabelValues("TaskGraph", "success").Inc()
 
 	r.Recorder.Event(&tg, "Normal", "Reconciled", "TaskGraph reconciled successfully")
 
@@ -169,7 +209,7 @@ func (r *TaskGraphReconciler) reconcileTaskDeps(tg *karov1alpha1.TaskGraph) {
 			}
 		}
 		if allDepsClosed {
-			ts.Phase = karov1alpha1.TaskPhaseOpen
+			taskTransition(&ts, tg.Namespace, karov1alpha1.TaskPhaseOpen)
 			tg.Status.TaskStatuses[taskID] = ts
 			r.Recorder.Event(tg, "Normal", "TaskReady",
 				fmt.Sprintf("Task %s is now Open (all dependencies resolved)", taskID))
@@ -205,12 +245,12 @@ func (r *TaskGraphReconciler) handleTimeouts(tg *karov1alpha1.TaskGraph) {
 			continue
 		}
 
-		deadline := ts.StartedAt.Time.Add(time.Duration(timeoutMinutes) * time.Minute)
+		deadline := ts.StartedAt.Add(time.Duration(timeoutMinutes) * time.Minute)
 		if now.After(deadline) {
 			// Check retry policy before failing.
 			maxRetries := tg.Spec.DispatchPolicy.RetryPolicy.MaxRetries
 			if ts.RetryCount < maxRetries {
-				ts.Phase = karov1alpha1.TaskPhaseOpen
+				taskTransition(&ts, tg.Namespace, karov1alpha1.TaskPhaseOpen)
 				ts.RetryCount++
 				ts.FailureNotes = fmt.Sprintf("Task timed out after %d minutes (retry %d/%d)", timeoutMinutes, ts.RetryCount, maxRetries)
 				ts.AssignedTo = ""
@@ -220,7 +260,7 @@ func (r *TaskGraphReconciler) handleTimeouts(tg *karov1alpha1.TaskGraph) {
 				r.Recorder.Event(tg, "Warning", "TaskTimeoutRetry",
 					fmt.Sprintf("Task %s timed out, reopened for retry %d/%d", taskID, ts.RetryCount, maxRetries))
 			} else {
-				ts.Phase = karov1alpha1.TaskPhaseFailed
+				taskTransition(&ts, tg.Namespace, karov1alpha1.TaskPhaseFailed)
 				ts.FailureNotes = fmt.Sprintf("Task timed out after %d minutes (retries exhausted)", timeoutMinutes)
 				nowMeta := metav1.NewTime(now)
 				ts.CompletedAt = &nowMeta
@@ -302,7 +342,7 @@ func (r *TaskGraphReconciler) runEvalGate(ctx context.Context, tg *karov1alpha1.
 
 	if task == nil || task.EvalGate == nil {
 		// No eval gate configured -- auto-close.
-		ts.Phase = karov1alpha1.TaskPhaseClosed
+		taskTransition(&ts, tg.Namespace, karov1alpha1.TaskPhaseClosed)
 		now := metav1.Now()
 		ts.CompletedAt = &now
 		tg.Status.TaskStatuses[taskID] = ts
@@ -338,14 +378,33 @@ func (r *TaskGraphReconciler) runEvalGate(ctx context.Context, tg *karov1alpha1.
 		ResultArtifact:     ts.ResultArtifactRef,
 	}
 
+	ts.EvalRunAttempts++
 	result, err := runner.Run(ctx, input)
 	if err != nil {
+		ts.EvalRunLastError = err.Error()
+		if ts.EvalRunAttempts >= evalGateMaxRunAttempts {
+			// Exhausted retry budget; fail the task hard rather than
+			// livelocking it in EvalPending forever.
+			taskTransition(&ts, tg.Namespace, karov1alpha1.TaskPhaseFailed)
+			ts.FailureNotes = fmt.Sprintf("eval runner exhausted %d retries; last error: %v",
+				evalGateMaxRunAttempts, err)
+			now := metav1.Now()
+			ts.CompletedAt = &now
+			r.Recorder.Eventf(tg, "Warning", "EvalRunExhausted",
+				"Task %s: eval runner exhausted %d retries; last error: %v",
+				taskID, evalGateMaxRunAttempts, err)
+			tg.Status.TaskStatuses[taskID] = ts
+			return
+		}
 		r.Recorder.Eventf(tg, "Warning", "EvalRunFailed",
-			"Eval run failed for task %s: %v", taskID, err)
+			"Task %s: eval run failed (attempt %d/%d): %v",
+			taskID, ts.EvalRunAttempts, evalGateMaxRunAttempts, err)
+		tg.Status.TaskStatuses[taskID] = ts
 		return
 	}
 
-	// Store the eval result.
+	// Successful run: clear the last-error and store the result.
+	ts.EvalRunLastError = ""
 	now := metav1.Now()
 	passed := result.PassRate >= task.EvalGate.MinPassRate
 	ts.EvalResult = &karov1alpha1.EvalResult{
@@ -367,7 +426,7 @@ func (r *TaskGraphReconciler) runEvalGate(ctx context.Context, tg *karov1alpha1.
 // processEvalResult handles the outcome of an eval gate check.
 func (r *TaskGraphReconciler) processEvalResult(tg *karov1alpha1.TaskGraph, task *karov1alpha1.Task, taskID string, ts *karov1alpha1.TaskRuntimeState) {
 	if ts.EvalResult.Passed {
-		ts.Phase = karov1alpha1.TaskPhaseClosed
+		taskTransition(ts, tg.Namespace, karov1alpha1.TaskPhaseClosed)
 		now := metav1.Now()
 		ts.CompletedAt = &now
 		return
@@ -377,7 +436,7 @@ func (r *TaskGraphReconciler) processEvalResult(tg *karov1alpha1.TaskGraph, task
 	switch task.EvalGate.OnFail {
 	case karov1alpha1.EvalGateFailReopen:
 		failedPassRate := ts.EvalResult.PassRate
-		ts.Phase = karov1alpha1.TaskPhaseOpen
+		taskTransition(ts, tg.Namespace, karov1alpha1.TaskPhaseOpen)
 		ts.RetryCount++
 		ts.FailureNotes = ts.EvalResult.FailureNotes
 		ts.EvalResult = nil
@@ -388,7 +447,7 @@ func (r *TaskGraphReconciler) processEvalResult(tg *karov1alpha1.TaskGraph, task
 			fmt.Sprintf("Task %s reopened after eval gate failure (passRate=%.2f)",
 				taskID, failedPassRate))
 	case karov1alpha1.EvalGateFailEscalate:
-		ts.Phase = karov1alpha1.TaskPhaseFailed
+		taskTransition(ts, tg.Namespace, karov1alpha1.TaskPhaseFailed)
 		ts.FailureNotes = fmt.Sprintf("Eval gate failed (passRate=%.2f, min=%.2f): %s",
 			ts.EvalResult.PassRate, task.EvalGate.MinPassRate, ts.EvalResult.FailureNotes)
 		now := metav1.Now()

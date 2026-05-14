@@ -58,6 +58,7 @@ type EvalSuiteStatus struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Cases",type=integer,JSONPath=`.status.totalCases`
 // +kubebuilder:printcolumn:name="PassRate",type=number,JSONPath=`.status.lastPassRate`
@@ -70,6 +71,7 @@ type EvalSuite struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 type EvalSuiteList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`

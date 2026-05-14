@@ -5,10 +5,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// +kubebuilder:validation:XValidation:rule="self.provider in ['anthropic','openai','bedrock','vertex']",message="provider must be one of: anthropic, openai, bedrock, vertex"
-// +kubebuilder:validation:XValidation:rule="self.provider != 'bedrock' || has(self.bedrock)",message="bedrock config is required when provider is bedrock"
-// +kubebuilder:validation:XValidation:rule="self.provider != 'vertex' || has(self.vertex)",message="vertex config is required when provider is vertex"
-// +kubebuilder:validation:XValidation:rule="self.provider in ['bedrock','vertex'] || has(self.apiKeySecret)",message="apiKeySecret is required for anthropic and openai providers"
+// +kubebuilder:validation:XValidation:rule="self.provider in ['anthropic','openai','bedrock','aws-bedrock','vertex','google-vertex','ollama','stub']",message="provider must be one of: anthropic, openai, bedrock (aws-bedrock), vertex (google-vertex), ollama, stub"
+// +kubebuilder:validation:XValidation:rule="!(self.provider in ['bedrock','aws-bedrock']) || has(self.bedrock)",message="bedrock config is required when provider is bedrock"
+// +kubebuilder:validation:XValidation:rule="!(self.provider in ['vertex','google-vertex']) || has(self.vertex)",message="vertex config is required when provider is vertex"
+// +kubebuilder:validation:XValidation:rule="(self.provider in ['bedrock','aws-bedrock','vertex','google-vertex','ollama','stub']) || has(self.apiKeySecret)",message="apiKeySecret is required for anthropic and openai providers"
 type ModelConfigSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	Provider string `json:"provider"`
@@ -18,6 +18,7 @@ type ModelConfigSpec struct {
 	Endpoint     string                    `json:"endpoint,omitempty"`
 	Bedrock      *BedrockConfig            `json:"bedrock,omitempty"`
 	Vertex       *VertexConfig             `json:"vertex,omitempty"`
+	Stub         *StubConfig               `json:"stub,omitempty"`
 	Parameters   ModelParameters           `json:"parameters,omitempty"`
 	RateLimit    ModelRateLimit            `json:"rateLimit,omitempty"`
 	// GatewayRef points at a native Gateway API resource
@@ -47,6 +48,34 @@ type VertexConfig struct {
 	EndpointOverride  string `json:"endpointOverride,omitempty"`
 }
 
+// StubConfig configures a local-development-only model provider that
+// returns canned responses without making any external API call. Required
+// for `karo dev up` to work without real cloud credentials. Gated off in
+// production via the `karo.dev/disable-stub-provider: "true"` namespace
+// annotation -- the ModelConfig controller refuses to reach Ready phase
+// for a stub provider in such a namespace.
+type StubConfig struct {
+	// Responses maps a task type (e.g. "impl", "review") to the literal
+	// string the stub provider returns when that task type is dispatched.
+	// Keys are matched against TaskAssignedPayload.TaskType. Unmatched
+	// types fall through to DefaultResponse.
+	Responses map[string]string `json:"responses,omitempty"`
+	// DefaultResponse is returned when no Responses key matches the
+	// dispatched task type. Defaults to a stable placeholder if unset.
+	DefaultResponse string `json:"defaultResponse,omitempty"`
+	// LatencyMs simulates model latency so eval gates / timeouts can be
+	// exercised offline. Bounded to [0, 60000].
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=60000
+	LatencyMs int32 `json:"latencyMs,omitempty"`
+}
+
+// DisableStubProviderAnnotation is the namespace annotation that gates the
+// stub provider off in production. Setting it to "true" on a namespace
+// causes the ModelConfig controller to mark any stub-provider ModelConfig
+// in that namespace as Degraded with reason StubProviderDisabled.
+const DisableStubProviderAnnotation = "karo.dev/disable-stub-provider"
+
 type ModelParameters struct {
 	// +kubebuilder:validation:Minimum=1
 	MaxTokens   int32   `json:"maxTokens,omitempty"`
@@ -72,6 +101,7 @@ type ModelConfigStatus struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Provider",type=string,JSONPath=`.spec.provider`
 // +kubebuilder:printcolumn:name="Model",type=string,JSONPath=`.spec.name`
@@ -84,6 +114,7 @@ type ModelConfig struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 type ModelConfigList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`

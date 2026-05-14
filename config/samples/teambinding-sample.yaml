@@ -1,0 +1,46 @@
+---
+# Sample AgentTeam declaring `spec.requires`. The team chart is now
+# shareable: it has no concrete ModelConfig / Secret / AgentChannel
+# references.
+apiVersion: karo.dev/v1alpha1
+kind: AgentTeam
+metadata:
+  name: shareable-team
+  namespace: karo-tutorial
+spec:
+  description: "Team whose concrete resources are supplied by a TeamBinding."
+  agents:
+    - agentSpecRef: { name: greeter-agent }
+      role: orchestrator
+  dispatcherRef: { name: tutorial-router }
+  requires:
+    models:
+      - name: main
+        description: "Primary model for routing + reasoning."
+    credentials:
+      - name: github
+        description: "Token with repo:write for code work."
+        optional: true
+    channels:
+      - name: ops
+        description: "Slack channel for human approvals and notifications."
+        optional: true
+---
+# TeamBinding satisfying the requires above. This is what lives in a
+# per-environment private repo and what `karo binding generate` would
+# scaffold from spec.requires.
+apiVersion: karo.dev/v1alpha1
+kind: TeamBinding
+metadata:
+  name: shareable-team-kind-binding
+  namespace: karo-tutorial
+spec:
+  teamRef:
+    name: shareable-team
+  bindings:
+    models:
+      - name: main
+        modelConfigRef: { name: stub-model }
+    credentials:
+      - name: github
+        secretRef: { name: github-token }

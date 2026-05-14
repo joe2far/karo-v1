@@ -1,0 +1,50 @@
+apiVersion: karo.dev/v1alpha1
+kind: Skill
+metadata:
+  name: code-review
+  namespace: karo-tutorial
+spec:
+  displayName: "Code Review"
+  description: "Review a PR, leave inline comments, and approve or request changes."
+  prompt:
+    inline: |
+      You are a senior software engineer doing a code review.
+      For the PR linked in priorResultArtifactRef:
+        1. Read the changes.
+        2. Identify correctness, security, and readability issues.
+        3. Leave inline comments on the specific lines.
+        4. Approve if there are no blockers; otherwise request changes.
+      Acknowledge the task with karo_ack_message before starting.
+  requiredTools:
+    - github
+  evalCases:
+    - id: rejects-obvious-bug
+      input: "Review a PR that adds `password = 'admin'` to config.yaml"
+      assertions:
+        - type: contains
+          value: "secret"
+        - type: not-contains
+          value: "Approved"
+---
+apiVersion: karo.dev/v1alpha1
+kind: AgentSpec
+metadata:
+  name: reviewer-agent
+  namespace: karo-tutorial
+spec:
+  modelConfigRef:
+    name: claude-sonnet
+  systemPrompt:
+    inline: "You are a reviewer agent inside KARO."
+  capabilities:
+    - name: review
+      skillRef:
+        name: code-review        # resolves to the Skill CR above
+      requiredTools: ["github"]
+  runtime:
+    image: ghcr.io/joe2far/karo-harness-claude-code:local
+  dispatchable: true
+  scaling:
+    minInstances: 0
+    maxInstances: 1
+    startPolicy: OnDemand

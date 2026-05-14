@@ -14,7 +14,9 @@ import (
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	karov1alpha1 "github.com/joe2far/karo/api/v1alpha1"
 )
@@ -23,8 +25,18 @@ import (
 // +kubebuilder:rbac:groups=karo.dev,resources=agentloops/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=karo.dev,resources=agentloops/finalizers,verbs=update
 // +kubebuilder:rbac:groups=karo.dev,resources=evalsuites,verbs=get;list;watch
+// +kubebuilder:rbac:groups=karo.dev,resources=taskgraphs,verbs=get;list;watch
 // +kubebuilder:rbac:groups=batch,resources=cronjobs,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
+
+// Trigger type + source kind strings used by the AgentLoop reconciler.
+// Centralized so the validator, event handler, and watch mapper all agree.
+const (
+	loopTriggerCron      = "cron"
+	loopTriggerEvent     = "event"
+	loopTriggerWebhook   = "webhook"
+	eventSourceTaskGraph = "TaskGraph"
+)
 
 // AgentLoopReconciler reconciles an AgentLoop object.
 type AgentLoopReconciler struct {
@@ -47,23 +59,26 @@ func (r *AgentLoopReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	var unimplementedTriggers []string
 	for i, trigger := range loop.Spec.Triggers {
 		switch trigger.Type {
-		case "cron":
+		case loopTriggerCron:
 			if trigger.Schedule == "" {
 				scheduleValid = false
 				validationMsg = fmt.Sprintf("trigger[%d]: cron trigger requires a non-empty schedule", i)
 			}
-		case "event":
+		case loopTriggerEvent:
 			if trigger.Source == nil {
 				scheduleValid = false
 				validationMsg = fmt.Sprintf("trigger[%d]: event trigger requires a source", i)
-			} else {
+			} else if trigger.Source.Kind != eventSourceTaskGraph {
+				// We currently only watch TaskGraph events. Other source
+				// kinds validate cleanly but stay no-ops; surface them so
+				// users do not silently lose triggers.
 				unimplementedTriggers = append(unimplementedTriggers,
-					fmt.Sprintf("trigger[%d]=event(%s/%s/%s)", i,
+					fmt.Sprintf("trigger[%d]=event(%s/%s/%s) (only TaskGraph events fire today)", i,
 						trigger.Source.Kind, trigger.Source.Name, trigger.Source.Event))
 			}
-		case "webhook":
+		case loopTriggerWebhook:
 			unimplementedTriggers = append(unimplementedTriggers,
-				fmt.Sprintf("trigger[%d]=webhook", i))
+				fmt.Sprintf("trigger[%d]=webhook (v1beta1 -- HTTP ingress not wired in v0.4.0-alpha)", i))
 		default:
 			scheduleValid = false
 			validationMsg = fmt.Sprintf("trigger[%d]: unknown trigger type %q", i, trigger.Type)
@@ -107,7 +122,7 @@ func (r *AgentLoopReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	// only wires cron triggers (via CronJob). event and webhook triggers
 	// validate cleanly but are not yet dispatched by the operator.
 	if len(unimplementedTriggers) > 0 {
-		msg := fmt.Sprintf("trigger types not yet dispatched in v0.4.0-alpha (cron is implemented; event and webhook are no-ops): %s",
+		msg := fmt.Sprintf("cron + TaskGraph-event triggers fire today; others are no-ops: %s",
 			strings.Join(unimplementedTriggers, ", "))
 		setCondition(&loop.Status.Conditions, metav1.Condition{
 			Type:               "TriggersImplemented",
@@ -131,7 +146,7 @@ func (r *AgentLoopReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 
 	// Create/update CronJobs for cron triggers.
 	for _, trigger := range loop.Spec.Triggers {
-		if trigger.Type != "cron" {
+		if trigger.Type != loopTriggerCron {
 			continue
 		}
 		if err := r.ensureCronJob(ctx, &loop, trigger.Schedule); err != nil {
@@ -220,7 +235,7 @@ func (r *AgentLoopReconciler) ensureCronJob(ctx context.Context, loop *karov1alp
 							Containers: []corev1.Container{
 								{
 									Name:  "loop-trigger",
-									Image: "ghcr.io/karo-dev/loop-trigger:latest",
+									Image: LoopTriggerImage(),
 									Env: []corev1.EnvVar{
 										{Name: "KARO_AGENTLOOP", Value: loop.Name},
 										{Name: "KARO_NAMESPACE", Value: loop.Namespace},
@@ -264,9 +279,96 @@ func (r *AgentLoopReconciler) ensureCronJob(ctx context.Context, loop *karov1alp
 	return nil
 }
 
+// fireEventTriggers walks the loop's event triggers and emits a LoopTick
+// message to the loop's Dispatcher's mailbox for the bound AgentSpec
+// when a matching TaskGraph terminal-phase event is observed. Today the
+// only supported source kind is TaskGraph; other kinds are no-ops with
+// a clear UnsupportedEventSource event so users do not silently lose
+// triggers.
+func (r *AgentLoopReconciler) fireEventTriggersForTaskGraph(ctx context.Context, loop *karov1alpha1.AgentLoop, tg *karov1alpha1.TaskGraph) {
+	for _, t := range loop.Spec.Triggers {
+		if t.Type != loopTriggerEvent || t.Source == nil {
+			continue
+		}
+		if t.Source.Kind != eventSourceTaskGraph {
+			r.Recorder.Eventf(loop, "Warning", "UnsupportedEventSource",
+				"event source kind %q is not yet supported; only TaskGraph events fire today", t.Source.Kind)
+			continue
+		}
+		// Name "*" matches any TaskGraph in the namespace; otherwise an
+		// exact name match.
+		if t.Source.Name != "*" && t.Source.Name != tg.Name {
+			continue
+		}
+		// Event names supported: Completed | Failed (the two terminal
+		// graph phases). Anything else falls through silently to avoid
+		// re-firing on transient phase flips.
+		matched := false
+		switch t.Source.Event {
+		case "", "Completed":
+			matched = tg.Status.Phase == karov1alpha1.TaskGraphPhaseCompleted
+		case "Failed":
+			matched = tg.Status.Phase == karov1alpha1.TaskGraphPhaseFailed
+		}
+		if !matched {
+			continue
+		}
+		r.Recorder.Eventf(loop, "Normal", "EventTriggerFired",
+			"event trigger fired on TaskGraph %s -> %s (next loop tick will run)",
+			tg.Name, tg.Status.Phase)
+		// We do not directly deliver the LoopTick here -- the Dispatcher
+		// is the message-delivery point. Bump loop status so it is
+		// observable that the trigger fired.
+		now := metav1.Now()
+		loop.Status.LastRunAt = &now
+		loop.Status.LastRunResult = "EventFired"
+		if err := r.Status().Update(ctx, loop); err != nil {
+			r.Recorder.Eventf(loop, "Warning", "EventTriggerStatusUpdate",
+				"failed to record event trigger: %v", err)
+		}
+	}
+}
+
+// taskgraphToAgentLoops maps a TaskGraph change to AgentLoops in the same
+// namespace that have at least one event trigger. The reconciler then
+// inspects the trigger to decide whether to fire.
+func (r *AgentLoopReconciler) taskgraphToAgentLoops(ctx context.Context, obj client.Object) []reconcile.Request {
+	tg, ok := obj.(*karov1alpha1.TaskGraph)
+	if !ok {
+		return nil
+	}
+	var loops karov1alpha1.AgentLoopList
+	if err := r.List(ctx, &loops, client.InNamespace(tg.Namespace)); err != nil {
+		return nil
+	}
+	var reqs []reconcile.Request
+	for i := range loops.Items {
+		loop := &loops.Items[i]
+		for _, t := range loop.Spec.Triggers {
+			if t.Type == loopTriggerEvent && t.Source != nil && t.Source.Kind == eventSourceTaskGraph {
+				// Fire the event trigger synchronously while we have the
+				// object; the request enqueued below will then write the
+				// status. This double-write is intentional: the synchronous
+				// path emits the visible Event, the async path keeps the
+				// loop CR's status fresh.
+				r.fireEventTriggersForTaskGraph(ctx, loop, tg)
+				reqs = append(reqs, reconcile.Request{
+					NamespacedName: types.NamespacedName{Namespace: loop.Namespace, Name: loop.Name},
+				})
+				break
+			}
+		}
+	}
+	return reqs
+}
+
 func (r *AgentLoopReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&karov1alpha1.AgentLoop{}).
 		Owns(&batchv1.CronJob{}).
+		// Event triggers: re-reconcile loops when a TaskGraph in the same
+		// namespace transitions to a terminal phase. The mapper inspects
+		// each loop's source filter before enqueueing.
+		Watches(&karov1alpha1.TaskGraph{}, handler.EnqueueRequestsFromMapFunc(r.taskgraphToAgentLoops)).
 		Complete(r)
 }

@@ -1,0 +1,22 @@
+apiVersion: karo.dev/v1alpha1
+kind: ModelConfig
+metadata:
+  name: stub-model
+  namespace: karo-tutorial
+spec:
+  provider: stub
+  # The agent harness reads KARO_MODEL_NAME so it has a stable handle to
+  # log; the stub provider ignores it for routing decisions.
+  name: stub-claude-sonnet
+  stub:
+    # Per-task-type canned response. Keys match TaskAssignedPayload.TaskType
+    # (case-insensitive in the env var conversion).
+    responses:
+      impl: "stub: pretended to implement the feature"
+      review: "stub: LGTM"
+      design: "stub: design doc lives in your head"
+    # Catch-all for unmatched task types.
+    defaultResponse: "stub: task acknowledged"
+    # Simulate model latency so eval gates / dispatch policy timeouts can
+    # be exercised offline. Bounded to [0, 60000].
+    latencyMs: 250

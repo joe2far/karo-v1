@@ -210,7 +210,7 @@ func TestEnsureToolSetResources_PrunesOrphans(t *testing.T) {
 	}
 
 	// Orphan must be gone.
-	if _, err := getUnstructuredOrErr(tr, AgentgatewayBackendGVK(), orphan.GetName(), testNS); err == nil {
+	if _, err := getUnstructuredOrErr(tr, AgentgatewayBackendGVK(), orphan.GetName()); err == nil {
 		t.Errorf("orphan backend %q was not pruned", orphan.GetName())
 	}
 
@@ -256,10 +256,10 @@ func TestCleanupModelConfigResources_RemovesBackendAndRoute(t *testing.T) {
 		t.Fatalf("cleanup: %v", err)
 	}
 
-	if _, err := getUnstructuredOrErr(tr, AgentgatewayBackendGVK(), BackendNameForModel(mc), testNS); err == nil {
+	if _, err := getUnstructuredOrErr(tr, AgentgatewayBackendGVK(), BackendNameForModel(mc)); err == nil {
 		t.Error("backend was not deleted")
 	}
-	if _, err := getUnstructuredOrErr(tr, HTTPRouteGVK(), RouteNameForModel(mc), testNS); err == nil {
+	if _, err := getUnstructuredOrErr(tr, HTTPRouteGVK(), RouteNameForModel(mc)); err == nil {
 		t.Error("route was not deleted")
 	}
 }
@@ -270,16 +270,20 @@ func TestCleanupModelConfigResources_RemovesBackendAndRoute(t *testing.T) {
 
 func getUnstructured(t *testing.T, tr *Translator, gvk schema.GroupVersionKind, name string) *unstructured.Unstructured {
 	t.Helper()
-	obj, err := getUnstructuredOrErr(tr, gvk, name, testNS)
+	obj, err := getUnstructuredOrErr(tr, gvk, name)
 	if err != nil {
 		t.Fatalf("get %s/%s: %v", gvk.Kind, name, err)
 	}
 	return obj
 }
 
-func getUnstructuredOrErr(tr *Translator, gvk schema.GroupVersionKind, name, namespace string) (*unstructured.Unstructured, error) {
+// getUnstructuredOrErr fetches the rendered object from the test client
+// using the package's fixed testNS. Caller passes only the GVK + name;
+// callers that need a different namespace will need to inline the
+// equivalent client.Get.
+func getUnstructuredOrErr(tr *Translator, gvk schema.GroupVersionKind, name string) (*unstructured.Unstructured, error) {
 	u := &unstructured.Unstructured{}
 	u.SetGroupVersionKind(gvk)
-	err := tr.client.Get(context.Background(), types.NamespacedName{Name: name, Namespace: namespace}, u)
+	err := tr.client.Get(context.Background(), types.NamespacedName{Name: name, Namespace: testNS}, u)
 	return u, err
 }

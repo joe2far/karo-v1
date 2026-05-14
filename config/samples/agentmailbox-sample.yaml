@@ -20,5 +20,5 @@ spec:
   maxMessageSizeBytes: 4096      # reject messages larger than this
 
   delivery:
-    type: polling                # polling | webhook | env-inject
+    type: polling                # polling | webhook | env-inject (legacy: pull | push)
     pollingIntervalSeconds: 10

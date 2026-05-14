@@ -51,6 +51,7 @@ type ToolSetStatus struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Tools",type=integer,JSONPath=`.status.availableTools`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
@@ -62,6 +63,7 @@ type ToolSet struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 type ToolSetList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`

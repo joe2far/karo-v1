@@ -14,6 +14,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	karov1alpha1 "github.com/joe2far/karo/api/v1alpha1"
+	"github.com/joe2far/karo/internal/metrics"
 )
 
 // +kubebuilder:rbac:groups=karo.dev,resources=agentmailboxes,verbs=get;list;watch;create;update;patch;delete
@@ -82,6 +83,18 @@ func (r *AgentMailboxReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		r.wakeHibernatedAgents(ctx, &mailbox)
 	}
 
+	// Mailbox depth + cap gauge. Both are dashboard staples.
+	maxPending := mailbox.Spec.MaxPendingMessages
+	if maxPending == 0 {
+		maxPending = 100
+	}
+	metrics.MailboxPendingMessages.WithLabelValues(
+		mailbox.Namespace, mailbox.Name, mailbox.Spec.AgentSpecRef.Name,
+	).Set(float64(mailbox.Status.PendingCount))
+	metrics.MailboxMaxPending.WithLabelValues(
+		mailbox.Namespace, mailbox.Name, mailbox.Spec.AgentSpecRef.Name,
+	).Set(float64(maxPending))
+
 	// Set Active condition
 	activeCondition := metav1.Condition{
 		Type:               PhaseActive,
@@ -102,26 +115,11 @@ func (r *AgentMailboxReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	return ctrl.Result{}, nil
 }
 
-func (r *AgentMailboxReconciler) acknowledgeMessage(ctx context.Context, mailbox *karov1alpha1.AgentMailbox, messageID string) error {
-	filtered := make([]karov1alpha1.MailboxMessage, 0, len(mailbox.Status.PendingMessages))
-	found := false
-	for _, msg := range mailbox.Status.PendingMessages {
-		if msg.MessageID == messageID {
-			found = true
-			mailbox.Status.TotalProcessed++
-			r.Recorder.Eventf(mailbox, corev1.EventTypeNormal, "MessageProcessed",
-				"Message %s (type: %s) acknowledged and removed", msg.MessageID, msg.MessageType)
-			continue
-		}
-		filtered = append(filtered, msg)
-	}
-	if !found {
-		return fmt.Errorf("message %s not found in mailbox %s", messageID, mailbox.Name)
-	}
-	mailbox.Status.PendingMessages = filtered
-	r.recomputeMailboxStatus(mailbox)
-	return r.Status().Update(ctx, mailbox)
-}
+// Message acknowledgement happens via the agent-runtime-mcp sidecar's
+// karo_ack_message tool (internal/runtime/tools.go), not via this
+// controller -- the sidecar's per-AgentSpec ServiceAccount writes
+// directly to AgentMailbox status. The earlier in-controller
+// implementation was removed as dead code.
 
 func (r *AgentMailboxReconciler) recomputeMailboxStatus(mailbox *karov1alpha1.AgentMailbox) {
 	mailbox.Status.PendingCount = int32(len(mailbox.Status.PendingMessages))

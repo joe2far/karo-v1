@@ -165,14 +165,14 @@ spec:
             - provider
             type: object
             x-kubernetes-validations:
-            - message: 'provider must be one of: anthropic, openai, bedrock, vertex'
-              rule: self.provider in ['anthropic','openai','bedrock','vertex']
+            - message: 'provider must be one of: anthropic, openai, bedrock (aws-bedrock), vertex (google-vertex), ollama, stub'
+              rule: self.provider in ['anthropic','openai','bedrock','aws-bedrock','vertex','google-vertex','ollama','stub']
             - message: bedrock config is required when provider is bedrock
-              rule: self.provider != 'bedrock' || has(self.bedrock)
+              rule: '!(self.provider in [''bedrock'',''aws-bedrock'']) || has(self.bedrock)'
             - message: vertex config is required when provider is vertex
-              rule: self.provider != 'vertex' || has(self.vertex)
+              rule: '!(self.provider in [''vertex'',''google-vertex'']) || has(self.vertex)'
             - message: apiKeySecret is required for anthropic and openai providers
-              rule: self.provider in ['bedrock','vertex'] || has(self.apiKeySecret)
+              rule: '(self.provider in [''bedrock'',''aws-bedrock'',''vertex'',''google-vertex'',''ollama'',''stub'']) || has(self.apiKeySecret)'
           status:
             properties:
               conditions:

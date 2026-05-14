@@ -7,6 +7,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -23,6 +24,7 @@ const modelConfigFinalizer = "karo.dev/modelconfig-finalizer"
 // +kubebuilder:rbac:groups=karo.dev,resources=modelconfigs/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=karo.dev,resources=modelconfigs/finalizers,verbs=update
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 // +kubebuilder:rbac:groups=agentgateway.dev,resources=agentgatewaybackends,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=httproutes,verbs=get;list;watch;create;update;patch;delete
@@ -93,27 +95,46 @@ func (r *ModelConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	credentialMessage := ""
 
 	switch modelConfig.Spec.Provider {
-	case "anthropic", "openai":
+	case providerAnthropic, providerOpenAI:
 		if modelConfig.Spec.APIKeySecret != nil {
 			credentialsValid = true
 			credentialMessage = fmt.Sprintf("API key secret reference is set for provider %s", modelConfig.Spec.Provider)
 		} else {
 			credentialMessage = fmt.Sprintf("API key secret is required for provider %s", modelConfig.Spec.Provider)
 		}
-	case "bedrock":
+	case providerBedrock, providerAWSBedrock:
 		if modelConfig.Spec.Bedrock != nil {
 			credentialsValid = true
 			credentialMessage = "Bedrock configuration is present"
 		} else {
 			credentialMessage = "Bedrock configuration is required for provider bedrock"
 		}
-	case "vertex":
+	case providerVertex, providerGoogleVertex:
 		if modelConfig.Spec.Vertex != nil {
 			credentialsValid = true
 			credentialMessage = "Vertex configuration is present"
 		} else {
 			credentialMessage = "Vertex configuration is required for provider vertex"
 		}
+	case providerStub:
+		// Stub provider is local-dev only and intentionally requires no
+		// credentials. Gate it off by namespace annotation so a
+		// misconfigured prod cluster can't accidentally accept canned
+		// responses.
+		disabled, err := stubProviderDisabledForNamespace(ctx, r.Client, modelConfig.Namespace)
+		if err != nil {
+			credentialMessage = fmt.Sprintf("Failed to check %s namespace annotation: %v", karov1alpha1.DisableStubProviderAnnotation, err)
+		} else if disabled {
+			credentialMessage = fmt.Sprintf("stub provider is disabled in this namespace via annotation %s=true", karov1alpha1.DisableStubProviderAnnotation)
+			r.Recorder.Eventf(&modelConfig, corev1.EventTypeWarning, "StubProviderDisabled",
+				"%s", credentialMessage)
+		} else {
+			credentialsValid = true
+			credentialMessage = "Stub provider is enabled (local-development mode)"
+		}
+	case providerOllama:
+		credentialsValid = true
+		credentialMessage = "Ollama provider relies on spec.endpoint; no API key required"
 	default:
 		// For other providers, consider credentials valid if any credential config is present.
 		credentialsValid = modelConfig.Spec.APIKeySecret != nil || modelConfig.Spec.Bedrock != nil || modelConfig.Spec.Vertex != nil
@@ -225,6 +246,18 @@ func (r *ModelConfigReconciler) reconcileGateway(ctx context.Context, mc *karov1
 }
 
 // joinComma is a comma-separating helper that tolerates a nil slice.
+// stubProviderDisabledForNamespace returns true when the given namespace
+// is annotated `karo.dev/disable-stub-provider: "true"`. Used by the
+// ModelConfig controller to refuse to mark a stub-provider config Ready
+// in production namespaces.
+func stubProviderDisabledForNamespace(ctx context.Context, c client.Client, ns string) (bool, error) {
+	var nsObj corev1.Namespace
+	if err := c.Get(ctx, types.NamespacedName{Name: ns}, &nsObj); err != nil {
+		return false, err
+	}
+	return nsObj.Annotations[karov1alpha1.DisableStubProviderAnnotation] == "true", nil
+}
+
 func joinComma(in []string) string {
 	out := ""
 	for i, s := range in {

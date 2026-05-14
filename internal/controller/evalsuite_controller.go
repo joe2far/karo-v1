@@ -42,7 +42,10 @@ func (r *EvalSuiteReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	// Handle deletion.
+	// Handle deletion. EvalSuite owns no external resources today (no
+	// generated ConfigMap, no Deployment, no Job); the finalizer exists
+	// only so the deletion flow gives the controller one last chance to
+	// emit an event. Nothing to clean up beyond removing the finalizer.
 	if !evalSuite.DeletionTimestamp.IsZero() {
 		if controllerutil.ContainsFinalizer(&evalSuite, evalSuiteFinalizer) {
 			controllerutil.RemoveFinalizer(&evalSuite, evalSuiteFinalizer)

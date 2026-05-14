@@ -20,10 +20,32 @@ type AgentMailboxSpec struct {
 }
 
 type DeliveryConfig struct {
-	// +kubebuilder:validation:Enum=pull;push
+	// Delivery type. Spec doc names polling | webhook | env-inject and code
+	// historically used pull | push; both spellings are accepted here so
+	// existing manifests keep applying. The runtime treats polling/pull
+	// equivalently; webhook is reserved for future use; env-inject is
+	// noted as deferred.
+	//
+	// +kubebuilder:validation:Enum=pull;push;polling;webhook;env-inject
 	Type string `json:"type"`
 	// +kubebuilder:validation:Minimum=1
 	PollingIntervalSeconds int32 `json:"pollingIntervalSeconds,omitempty"`
+}
+
+const (
+	// DeliveryTypePull is the legacy spelling (Go enum); equivalent to
+	// DeliveryTypePolling. Either form is accepted.
+	DeliveryTypePull      = "pull"
+	DeliveryTypePush      = "push"
+	DeliveryTypePolling   = "polling"
+	DeliveryTypeWebhook   = "webhook"
+	DeliveryTypeEnvInject = "env-inject"
+)
+
+// IsPollingDelivery reports whether the configured delivery type means the
+// agent polls its mailbox (pull or polling spelling).
+func (d DeliveryConfig) IsPollingDelivery() bool {
+	return d.Type == DeliveryTypePull || d.Type == DeliveryTypePolling || d.Type == ""
 }
 
 type MessageType string
@@ -65,8 +87,14 @@ type TaskAssignedPayload struct {
 	EvalGateEnabled    bool                        `json:"evalGateEnabled"`
 	Priority           TaskPriority                `json:"priority"`
 	PriorFailureNotes  string                      `json:"priorFailureNotes,omitempty"`
-	SkillPrompt        string                      `json:"skillPrompt,omitempty"`
-	ContextRefs        []ContextRef                `json:"contextRefs,omitempty"`
+	// PriorResultArtifactRef is the resultArtifactRef of a Closed direct
+	// dependency of this task (populated by the Dispatcher). For multi-dep
+	// tasks the first Closed dep with an artifact wins. Lets a reviewer/
+	// evaluator/etc. agent immediately access the upstream task's output
+	// (e.g. a PR URL) without re-reading the TaskGraph status.
+	PriorResultArtifactRef string       `json:"priorResultArtifactRef,omitempty"`
+	SkillPrompt            string       `json:"skillPrompt,omitempty"`
+	ContextRefs            []ContextRef `json:"contextRefs,omitempty"`
 }
 
 type ContextRef struct {
@@ -75,6 +103,7 @@ type ContextRef struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Agent",type=string,JSONPath=`.spec.agentSpecRef.name`
 // +kubebuilder:printcolumn:name="Pending",type=integer,JSONPath=`.status.pendingCount`
@@ -87,6 +116,7 @@ type AgentMailbox struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 type AgentMailboxList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`

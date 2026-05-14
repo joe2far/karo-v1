@@ -33,9 +33,19 @@ spec:
             - --metrics-bind-address=:{{ .Values.observability.metrics.port | default 8080 }}
             {{- end }}
             - --health-probe-bind-address=:8081
-            {{- if .Values.webhook.enabled }}
-            - --webhook-port=9443
-            {{- end }}
+            {{- /*
+              Webhook port flag retired with the empty webhook server in
+              v0.4.0-alpha (see review/05-verdict.md C6). Reintroduce when
+              the first admission webhook ships and the operator binary
+              accepts --webhook-port.
+            */}}
+          env:
+            - name: KARO_AGENT_RUNTIME_MCP_IMAGE
+              value: "{{ .Values.images.agentRuntimeMCP }}"
+            - name: KARO_CHANNEL_GATEWAY_IMAGE
+              value: "{{ .Values.images.channelGateway }}"
+            - name: KARO_LOOP_TRIGGER_IMAGE
+              value: "{{ .Values.images.loopTrigger }}"
           ports:
             {{- if .Values.metrics.enabled }}
             - name: metrics

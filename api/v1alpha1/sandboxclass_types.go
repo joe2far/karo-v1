@@ -43,6 +43,7 @@ type SandboxClassStatus struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="RuntimeClass",type=string,JSONPath=`.spec.runtimeClassName`
@@ -54,6 +55,7 @@ type SandboxClass struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 type SandboxClassList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`

@@ -129,7 +129,47 @@ type TaskRuntimeState struct {
 	ResultArtifactRef string       `json:"resultArtifactRef,omitempty"`
 	FailureNotes      string       `json:"failureNotes,omitempty"`
 	EvalResult        *EvalResult  `json:"evalResult,omitempty"`
+
+	// EvalRunAttempts counts how many times the eval gate runner has tried
+	// (and possibly failed) to produce an EvalResult for this task. Bounded
+	// by the controller's evalGateMaxRunAttempts so a broken judge endpoint
+	// can't livelock the task in EvalPending forever.
+	EvalRunAttempts int32 `json:"evalRunAttempts,omitempty"`
+	// EvalRunLastError is the most recent eval runner error (empty when
+	// the latest attempt succeeded). Surfaced so users can diagnose without
+	// reading operator logs.
+	EvalRunLastError string `json:"evalRunLastError,omitempty"`
+
+	// ApprovalVerdict resolves an AwaitingApproval task. The AgentChannel
+	// reconciler reads this field (or the TaskGraph annotation
+	// karo.dev/approval-<taskID>) to transition the task:
+	//   approve -> Closed (the task counts as successfully completed)
+	//   reject  -> Failed (failureNotes set from ApprovalNotes)
+	// Empty means no verdict has arrived yet -- still AwaitingApproval.
+	//
+	// +kubebuilder:validation:Enum=approve;reject
+	ApprovalVerdict string `json:"approvalVerdict,omitempty"`
+	// ApprovalNotes is the reviewer's free-text explanation. Surfaced
+	// into FailureNotes on reject.
+	ApprovalNotes string `json:"approvalNotes,omitempty"`
+	// ApprovalDecidedAt is the timestamp the verdict was recorded. Used
+	// by the timeout path to distinguish "decided now" from "decided
+	// before the timeout fired".
+	ApprovalDecidedAt *metav1.Time `json:"approvalDecidedAt,omitempty"`
+	// ApprovalDecidedBy is a free-text identifier of who approved -- a
+	// Slack user, an "kubectl-annotated" sentinel, or a service account.
+	ApprovalDecidedBy string `json:"approvalDecidedBy,omitempty"`
 }
+
+// ApprovalAnnotationPrefix is the per-task TaskGraph annotation key
+// reviewers (or kubectl) can set to record an approval verdict without
+// touching status. The AgentChannel controller copies the annotation
+// into TaskRuntimeState.ApprovalVerdict (+ approvalNotes) on the next
+// reconcile. Example:
+//
+//	kubectl annotate taskgraph my-graph \
+//	  karo.dev/approval-merge="approve: LGTM"
+const ApprovalAnnotationPrefix = "karo.dev/approval-"
 
 type TaskPhase string
 
@@ -154,6 +194,7 @@ type EvalResult struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Tasks",type=integer,JSONPath=`.status.totalTasks`
@@ -167,6 +208,7 @@ type TaskGraph struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 type TaskGraphList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`

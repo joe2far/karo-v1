@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
@@ -19,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	karov1alpha1 "github.com/joe2far/karo/api/v1alpha1"
+	"github.com/joe2far/karo/internal/metrics"
 )
 
 // +kubebuilder:rbac:groups=karo.dev,resources=dispatchers,verbs=get;list;watch;create;update;patch;delete
@@ -30,6 +32,7 @@ import (
 // +kubebuilder:rbac:groups=karo.dev,resources=agentmailboxes/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=karo.dev,resources=agentinstances,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=karo.dev,resources=agentspecs,verbs=get;list;watch
+// +kubebuilder:rbac:groups=karo.dev,resources=skills,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 
 // DispatcherReconciler reconciles a Dispatcher object.
@@ -81,6 +84,15 @@ func (r *DispatcherReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			continue
 		}
 
+		// Track the in-memory dispatch transitions we make in this pass so
+		// we can re-apply them onto a freshly-fetched TaskGraph at write
+		// time. Without this, we read the TG once at L57, mutate
+		// tg.Status.TaskStatuses in memory, and write it back -- racing
+		// against the TaskGraph controller's own status writes (e.g. a
+		// task transitioning from InProgress to EvalPending). H6.
+		dispatched := map[string]karov1alpha1.TaskRuntimeState{}
+		anyDispatched := false
+
 		// Build task lookup.
 		taskByID := make(map[string]karov1alpha1.Task, len(tg.Spec.Tasks))
 		for _, t := range tg.Spec.Tasks {
@@ -122,17 +134,15 @@ func (r *DispatcherReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				continue
 			}
 
-			// Resolve SkillPrompt from AgentSpec capabilities for the matched task type.
-			var skillPrompt string
-			for _, cap := range agentSpec.Spec.Capabilities {
-				if cap.Name == string(task.Type) && cap.SkillPrompt != nil && cap.SkillPrompt.Inline != "" {
-					skillPrompt = cap.SkillPrompt.Inline
-					break
-				}
-			}
+			skillPrompt := r.resolveSkillPrompt(ctx, &dispatcher, &agentSpec, task)
 
-			// Find or create an AgentMailbox for this agent.
-			mailboxName := fmt.Sprintf("%s-mailbox", agentSpecName)
+			// Find the AgentMailbox for this agent. Resolve the name through
+			// the dispatcher's messaging.mailboxPattern so the AgentTeam
+			// reconciler (which uses the same helper) and the Dispatcher
+			// agree on naming. Falls back to "{agentSpec}-mailbox" when
+			// no pattern is configured.
+			teamName := findTeamNameForAgent(ctx, r.Client, dispatcher.Namespace, agentSpecName)
+			mailboxName := MailboxNameForDispatcher(&dispatcher, teamName, agentSpecName)
 			var mailbox karov1alpha1.AgentMailbox
 			mailboxKey := types.NamespacedName{Name: mailboxName, Namespace: dispatcher.Namespace}
 			if err := r.Get(ctx, mailboxKey, &mailbox); err != nil {
@@ -155,18 +165,33 @@ func (r *DispatcherReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			now := metav1.Now()
 			ts.AssignedAt = &now
 			tg.Status.TaskStatuses[taskID] = ts
+			dispatched[taskID] = ts
+			anyDispatched = true
 			totalDispatched++
 			inFlight++
 			pendingTasks--
+
+			metrics.TaskTransitionsTotal.WithLabelValues(
+				dispatcher.Namespace, string(karov1alpha1.TaskPhaseOpen), string(karov1alpha1.TaskPhaseDispatched),
+			).Inc()
 
 			r.Recorder.Event(&dispatcher, "Normal", "TaskDispatched",
 				fmt.Sprintf("Task %s dispatched to %s", taskID, agentSpecName))
 		}
 
-		// Update TaskGraph status after dispatching.
-		tg.Status.LastDispatchedAt = func() *metav1.Time { t := metav1.Now(); return &t }()
-		if err := r.Status().Update(ctx, tg); err != nil {
-			logger.Error(err, "failed to update TaskGraph status", "taskGraph", tg.Name)
+		// Skip the TaskGraph status write entirely when we didn't dispatch
+		// anything from this graph in this reconcile. Avoids the hot etcd
+		// loop the original unconditional update produced. H6.
+		if !anyDispatched {
+			continue
+		}
+
+		// Re-apply our dispatched transitions onto a fresh copy of the
+		// TaskGraph under retry-on-conflict so concurrent status writes
+		// from the TaskGraph controller (e.g. an eval-gate transition
+		// landing on a different taskID) don't get overwritten.
+		if err := r.persistDispatchedTransitions(ctx, tg.Namespace, tg.Name, dispatched); err != nil {
+			logger.Error(err, "failed to persist dispatched transitions", "taskGraph", tg.Name)
 		}
 	}
 
@@ -194,29 +219,59 @@ func (r *DispatcherReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
 }
 
-// routeTask finds the AgentSpec name for a task based on capability routing.
+// routeTask finds the AgentSpec name for a task based on the dispatcher's
+// mode. capability matches the task.Type against capabilityRoutes;
+// round-robin picks among configured routes in a stable index based on
+// the dispatcher's TotalDispatched count; llm-route is a v1beta1 feature
+// that is currently a no-op -- it logs a Warning, increments a routing
+// counter, and falls through to capability matching so users see useful
+// behaviour rather than silent fallback to the single fallback agent.
 func (r *DispatcherReconciler) routeTask(dispatcher *karov1alpha1.Dispatcher, task karov1alpha1.Task) string {
 	switch dispatcher.Spec.Mode {
 	case karov1alpha1.DispatchModeCapability:
-		for _, route := range dispatcher.Spec.CapabilityRoutes {
-			if route.Capability == string(task.Type) {
-				return route.AgentSpecRef.Name
-			}
-		}
-		if dispatcher.Spec.FallbackAgentSpecRef != nil {
-			return dispatcher.Spec.FallbackAgentSpecRef.Name
-		}
+		return r.routeByCapability(dispatcher, task)
+
 	case karov1alpha1.DispatchModeRoundRobin:
-		if len(dispatcher.Spec.CapabilityRoutes) > 0 {
-			return dispatcher.Spec.CapabilityRoutes[0].AgentSpecRef.Name
-		}
-		if dispatcher.Spec.FallbackAgentSpecRef != nil {
-			return dispatcher.Spec.FallbackAgentSpecRef.Name
-		}
+		return r.routeRoundRobin(dispatcher)
+
+	case karov1alpha1.DispatchModeLLMRoute:
+		// llm-route is declared in the spec but the routing model call is
+		// a v1beta1 deliverable; running an HTTP request per dispatch from
+		// the reconcile hot path needs caching, retries, and a real model
+		// client integration that is out of scope for v1alpha1. Emit a
+		// one-time-per-dispatch warning and fall through to capability
+		// routing so the dispatcher remains usable.
+		r.Recorder.Eventf(dispatcher, corev1.EventTypeWarning, "LLMRouteUnimplemented",
+			"mode=llm-route is a v1beta1 feature; falling through to capability routing for task %s", task.ID)
+		return r.routeByCapability(dispatcher, task)
+
 	default:
 		if dispatcher.Spec.FallbackAgentSpecRef != nil {
 			return dispatcher.Spec.FallbackAgentSpecRef.Name
 		}
+	}
+	return ""
+}
+
+func (r *DispatcherReconciler) routeByCapability(dispatcher *karov1alpha1.Dispatcher, task karov1alpha1.Task) string {
+	for _, route := range dispatcher.Spec.CapabilityRoutes {
+		if route.Capability == string(task.Type) {
+			return route.AgentSpecRef.Name
+		}
+	}
+	if dispatcher.Spec.FallbackAgentSpecRef != nil {
+		return dispatcher.Spec.FallbackAgentSpecRef.Name
+	}
+	return ""
+}
+
+func (r *DispatcherReconciler) routeRoundRobin(dispatcher *karov1alpha1.Dispatcher) string {
+	if n := len(dispatcher.Spec.CapabilityRoutes); n > 0 {
+		idx := int(dispatcher.Status.TotalDispatched % int64(n))
+		return dispatcher.Spec.CapabilityRoutes[idx].AgentSpecRef.Name
+	}
+	if dispatcher.Spec.FallbackAgentSpecRef != nil {
+		return dispatcher.Spec.FallbackAgentSpecRef.Name
 	}
 	return ""
 }
@@ -295,27 +350,48 @@ func (r *DispatcherReconciler) deliverTask(ctx context.Context, mailbox *karov1a
 	if maxPending == 0 {
 		maxPending = 100
 	}
+
+	// Dedup on retry: messageID is deterministic from (taskGraph, taskID,
+	// generation, retryCount). If this exact assignment is already in the
+	// mailbox we no-op rather than enqueue a duplicate. A previous
+	// implementation generated a fresh time-based ID per call, so a partial
+	// failure (mailbox update succeeded, downstream TaskGraph status update
+	// failed) caused the same task to be delivered twice on retry.
+	msgID := taskAssignmentMessageID(tg, task.ID)
+	for _, existing := range mailbox.Status.PendingMessages {
+		if existing.MessageID == msgID {
+			return nil
+		}
+	}
+
 	if mailbox.Status.PendingCount >= maxPending {
 		return fmt.Errorf("mailbox %s is full (%d/%d)", mailbox.Name, mailbox.Status.PendingCount, maxPending)
 	}
 
-	// Read prior failure notes from TaskGraph status if available.
+	// Read prior failure notes and (H11) the previous task's result artifact
+	// from TaskGraph status so a reviewer/evaluator agent sees what to
+	// review without having to re-read the TaskGraph.
 	var priorFailureNotes string
+	var priorResultArtifactRef string
 	if ts, ok := tg.Status.TaskStatuses[task.ID]; ok {
 		priorFailureNotes = ts.FailureNotes
 	}
+	if ref := upstreamResultArtifact(tg, task); ref != "" {
+		priorResultArtifactRef = ref
+	}
 
 	payload := karov1alpha1.TaskAssignedPayload{
-		TaskGraphRef:       corev1.LocalObjectReference{Name: tg.Name},
-		TaskID:             task.ID,
-		TaskTitle:          task.Title,
-		TaskType:           task.Type,
-		TaskDescription:    task.Description,
-		AcceptanceCriteria: task.AcceptanceCriteria,
-		EvalGateEnabled:    task.EvalGate != nil,
-		Priority:           task.Priority,
-		PriorFailureNotes:  priorFailureNotes,
-		SkillPrompt:        skillPrompt,
+		TaskGraphRef:           corev1.LocalObjectReference{Name: tg.Name},
+		TaskID:                 task.ID,
+		TaskTitle:              task.Title,
+		TaskType:               task.Type,
+		TaskDescription:        task.Description,
+		AcceptanceCriteria:     task.AcceptanceCriteria,
+		EvalGateEnabled:        task.EvalGate != nil,
+		Priority:               task.Priority,
+		PriorFailureNotes:      priorFailureNotes,
+		PriorResultArtifactRef: priorResultArtifactRef,
+		SkillPrompt:            skillPrompt,
 	}
 
 	payloadBytes, err := json.Marshal(payload)
@@ -326,7 +402,7 @@ func (r *DispatcherReconciler) deliverTask(ctx context.Context, mailbox *karov1a
 	rawPayload := &runtime.RawExtension{Raw: payloadBytes}
 	msg := karov1alpha1.MailboxMessage{
 		MessageType: karov1alpha1.MessageTypeTaskAssigned,
-		MessageID:   generateMessageID(task.ID),
+		MessageID:   msgID,
 		Timestamp:   metav1.Now(),
 		Payload:     rawPayload,
 	}
@@ -342,9 +418,99 @@ func (r *DispatcherReconciler) deliverTask(ctx context.Context, mailbox *karov1a
 	return nil
 }
 
-// generateMessageID creates a unique message ID for a task.
-func generateMessageID(taskID string) string {
-	return fmt.Sprintf("msg-%s-%d", taskID, time.Now().UnixNano())
+// persistDispatchedTransitions merges our `Open -> Dispatched` transitions
+// into a freshly-fetched TaskGraph status, retrying on conflict. Each
+// transition is applied only if the on-disk task is still in Open phase --
+// if another controller has already moved it (e.g. the user manually
+// transitioned it to Closed, or the TaskGraph controller flipped it on a
+// retry), we skip that taskID rather than clobber the other writer.
+func (r *DispatcherReconciler) persistDispatchedTransitions(ctx context.Context, ns, name string, dispatched map[string]karov1alpha1.TaskRuntimeState) error {
+	if len(dispatched) == 0 {
+		return nil
+	}
+	return retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+		var fresh karov1alpha1.TaskGraph
+		if err := r.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, &fresh); err != nil {
+			return err
+		}
+		if fresh.Status.TaskStatuses == nil {
+			fresh.Status.TaskStatuses = map[string]karov1alpha1.TaskRuntimeState{}
+		}
+		changed := false
+		for id, want := range dispatched {
+			cur, ok := fresh.Status.TaskStatuses[id]
+			if !ok || cur.Phase == karov1alpha1.TaskPhaseOpen {
+				fresh.Status.TaskStatuses[id] = want
+				changed = true
+			}
+		}
+		if !changed {
+			return nil
+		}
+		now := metav1.Now()
+		fresh.Status.LastDispatchedAt = &now
+		return r.Status().Update(ctx, &fresh)
+	})
+}
+
+// resolveSkillPrompt walks AgentSpec.spec.capabilities for the matched task
+// type and returns the inline skill prompt to inject into the mailbox
+// message. Precedence: inline SkillPrompt > SkillRef (resolves to the
+// referenced Skill's spec.prompt.inline). Returns "" when no capability
+// matches; the harness then concatenates only the AgentSpec's
+// systemPrompt.
+func (r *DispatcherReconciler) resolveSkillPrompt(ctx context.Context, dispatcher *karov1alpha1.Dispatcher, agentSpec *karov1alpha1.AgentSpec, task karov1alpha1.Task) string {
+	for _, cap := range agentSpec.Spec.Capabilities {
+		if cap.Name != string(task.Type) {
+			continue
+		}
+		if cap.SkillPrompt != nil && cap.SkillPrompt.Inline != "" {
+			return cap.SkillPrompt.Inline
+		}
+		if cap.SkillRef != nil && cap.SkillRef.Name != "" {
+			var skill karov1alpha1.Skill
+			skillKey := types.NamespacedName{Name: cap.SkillRef.Name, Namespace: dispatcher.Namespace}
+			if err := r.Get(ctx, skillKey, &skill); err != nil {
+				r.Recorder.Eventf(dispatcher, corev1.EventTypeWarning, "SkillNotFound",
+					"AgentCapability %s.skillRef points at missing Skill %s: %v", cap.Name, cap.SkillRef.Name, err)
+				return ""
+			}
+			return skill.Spec.Prompt.Inline
+		}
+		return ""
+	}
+	return ""
+}
+
+// taskAssignmentMessageID is the deterministic dedup key for a task
+// assignment. Including the TaskGraph generation lets a true respec
+// (spec mutation) produce a new key while a transient reconcile retry
+// reuses the existing one. Including the task's retryCount lets the
+// retry policy re-enqueue the same task after a Failed -> Open transition.
+func taskAssignmentMessageID(tg *karov1alpha1.TaskGraph, taskID string) string {
+	retry := int32(0)
+	if ts, ok := tg.Status.TaskStatuses[taskID]; ok {
+		retry = ts.RetryCount
+	}
+	return fmt.Sprintf("msg-%s-%s-g%d-r%d", tg.Name, taskID, tg.Generation, retry)
+}
+
+// upstreamResultArtifact returns the resultArtifactRef of a Closed direct
+// dependency of `task`, if any. For multi-dep tasks this picks the first
+// Closed dep that has a non-empty artifact; the reviewer/evaluator
+// downstream gets one concrete artifact to look at without having to walk
+// the dependency graph. Empty if no Closed dep has an artifact set.
+func upstreamResultArtifact(tg *karov1alpha1.TaskGraph, task karov1alpha1.Task) string {
+	for _, depID := range task.Deps {
+		ts, ok := tg.Status.TaskStatuses[depID]
+		if !ok || ts.Phase != karov1alpha1.TaskPhaseClosed {
+			continue
+		}
+		if ts.ResultArtifactRef != "" {
+			return ts.ResultArtifactRef
+		}
+	}
+	return ""
 }
 
 // findDispatcherForTaskGraph maps a TaskGraph event to the Dispatchers that

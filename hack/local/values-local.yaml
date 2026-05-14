@@ -6,9 +6,10 @@
 #   - Image pull policy `IfNotPresent` so locally-loaded images are used
 #   - Observability scrapers disabled — assume no VictoriaMetrics/Prometheus
 #     operator is installed locally. Re-enable once you install one.
-#   - Webhook + cert-manager remain enabled because validating webhooks are
-#     part of the operator contract. Set `webhook.enabled=false` if you want
-#     to skip cert-manager for the very first run.
+#   - Webhook + cert-manager disabled until an admission webhook actually
+#     ships (see review/05-verdict.md C6). When the operator binary again
+#     registers webhook handlers, flip `webhook.enabled` and install a
+#     cert-manager Issuer/Certificate.
 #
 # Usage:
 #   helm upgrade --install karo charts/karo \
@@ -23,11 +24,18 @@ image:
   tag: "local"
   pullPolicy: IfNotPresent
 
+# Match hack/local/up.sh's local-build tags so the operator looks for the
+# images that `kind load docker-image` actually loaded.
+images:
+  agentRuntimeMCP: ghcr.io/joe2far/karo-agent-runtime-mcp:local
+  channelGateway: ghcr.io/joe2far/karo-channel-gateway:local
+  loopTrigger: ghcr.io/joe2far/karo-loop-trigger:local
+
 installCRDs: true
 
 webhook:
-  enabled: true
-  certManagerEnabled: true
+  enabled: false
+  certManagerEnabled: false
 
 rbac:
   create: true
