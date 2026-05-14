@@ -16,6 +16,15 @@ rules:
     resources: ["pods", "pods/status", "configmaps", "secrets", "events", "serviceaccounts"]
     verbs: ["*"]
 
+  # Per-AgentSpec Role / RoleBinding management. The AgentInstance
+  # reconciler provisions a ServiceAccount + Role + RoleBinding per
+  # AgentSpec so the agent-runtime-mcp sidecar's MCP-tool calls land with
+  # the karo.dev/* verbs they need against the agent's namespace. Without
+  # this, sidecars run as the namespace default SA and every MCP call 403s.
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
   # Batch resources
   - apiGroups: ["batch"]
     resources: ["cronjobs", "jobs"]

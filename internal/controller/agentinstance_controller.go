@@ -33,6 +33,8 @@ import (
 // +kubebuilder:rbac:groups=karo.dev,resources=agentmailboxes,verbs=get;list;watch
 // +kubebuilder:rbac:groups=karo.dev,resources=agentmailboxes/status,verbs=get
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=get;list;watch;create;update;patch;delete
 
 // EffectiveBindings holds the resolved resource references for an AgentInstance,
 // combining AgentSpec-level refs with AgentTeam shared resources as fallback.
@@ -46,6 +48,11 @@ type EffectiveBindings struct {
 	// time so buildPod can stamp it onto Pod.Spec.RuntimeClassName. Without
 	// this, gVisor/Kata isolation declared in a SandboxClass would not apply.
 	RuntimeClassName string
+
+	// ServiceAccountName is the per-AgentSpec SA the operator ensures via
+	// EnsureAgentRBAC. buildPod stamps this onto Pod.Spec.ServiceAccountName
+	// so the sidecar's MCP tools have the karo.dev/* verbs they need.
+	ServiceAccountName string
 }
 
 // AgentInstanceReconciler reconciles a AgentInstance object
@@ -207,6 +214,21 @@ func (r *AgentInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	bindings, err := r.resolveEffectiveBindings(ctx, &agentSpec)
 	if err != nil {
 		logger.Error(err, "failed to resolve effective bindings")
+	}
+
+	// Ensure the per-AgentSpec ServiceAccount + Role + RoleBinding exist
+	// before we create the pod, so the agent-runtime-mcp sidecar's MCP tool
+	// calls land with karo.dev/* permissions instead of the namespace default
+	// SA's empty permission set.
+	saName, err := EnsureAgentRBAC(ctx, r.Client, r.Scheme, &agentSpec)
+	if err != nil {
+		logger.Error(err, "unable to ensure agent RBAC")
+		r.Recorder.Eventf(&instance, corev1.EventTypeWarning, "AgentRBACFailed",
+			"Failed to ensure ServiceAccount/Role/RoleBinding: %v", err)
+		return ctrl.Result{}, err
+	}
+	if bindings != nil {
+		bindings.ServiceAccountName = saName
 	}
 
 	// OnDemand startPolicy: do not create a pod until there are pending mailbox messages.
@@ -505,6 +527,17 @@ func (r *AgentInstanceReconciler) buildPod(instance *karov1alpha1.AgentInstance,
 			Volumes:        volumes,
 			RestartPolicy:  corev1.RestartPolicyNever,
 		},
+	}
+
+	// Stamp the per-AgentSpec ServiceAccount. The sidecar uses this SA's
+	// token (mounted by Kubernetes at the default path) to authenticate to
+	// the API server for its MCP-tool CRD operations. Falling back to a
+	// deterministic name lets us reconcile even if EnsureAgentRBAC failed
+	// transiently and was retried out of order.
+	if bindings != nil && bindings.ServiceAccountName != "" {
+		pod.Spec.ServiceAccountName = bindings.ServiceAccountName
+	} else {
+		pod.Spec.ServiceAccountName = AgentSAName(agentSpec.Name)
 	}
 
 	// Apply SandboxClass-selected pod runtime (e.g. gvisor, kata-containers).
