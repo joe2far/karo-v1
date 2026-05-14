@@ -28,6 +28,7 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -38,6 +39,10 @@ import (
 
 	karov1alpha1 "github.com/joe2far/karo/api/v1alpha1"
 )
+
+func addRBACScheme(s *runtime.Scheme) error {
+	return rbacv1.AddToScheme(s)
+}
 
 const tbNS = "team-alpha"
 
@@ -267,3 +272,129 @@ func equalSortedStrings(a, b []string) bool {
 // that takes only client + scheme. Surfaces a build break early if the
 // controller grows a required field.
 var _ client.Client = (&AgentTeamReconciler{}).Client
+
+func TestAgentInstance_BlocksOnUnboundTeam(t *testing.T) {
+	// AgentSpec is a member of an AgentTeam that is Unbound (TeamBinding
+	// missing). The AgentInstance reconciler should refuse to create a
+	// pod, set Status.Phase=Pending, and surface a BindingUnsatisfied
+	// condition.
+	agentSpec := &karov1alpha1.AgentSpec{
+		ObjectMeta: metav1.ObjectMeta{Name: "alice", Namespace: tbNS, UID: "uid-alice"},
+		Spec: karov1alpha1.AgentSpecSpec{
+			ModelConfigRef: corev1.LocalObjectReference{Name: "anthropic-prod"},
+		},
+	}
+	team := &karov1alpha1.AgentTeam{
+		ObjectMeta: metav1.ObjectMeta{Name: "dev-team", Namespace: tbNS},
+		Spec: karov1alpha1.AgentTeamSpec{
+			Agents:        []karov1alpha1.AgentTeamMember{{AgentSpecRef: corev1.LocalObjectReference{Name: "alice"}, Role: "executor"}},
+			DispatcherRef: corev1.LocalObjectReference{Name: "dispatcher"},
+			Requires: &karov1alpha1.TeamRequires{
+				Models: []karov1alpha1.TeamRequiresEntry{{Name: "main"}},
+			},
+		},
+		Status: karov1alpha1.AgentTeamStatus{
+			Phase:               "Unbound",
+			UnsatisfiedRequires: []string{"models/main"},
+		},
+	}
+	instance := &karov1alpha1.AgentInstance{
+		ObjectMeta: metav1.ObjectMeta{Name: "alice-inst", Namespace: tbNS},
+		Spec: karov1alpha1.AgentInstanceSpec{
+			AgentSpecRef: corev1.LocalObjectReference{Name: "alice"},
+		},
+	}
+
+	scheme := tbScheme(t)
+	c := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithStatusSubresource(&karov1alpha1.AgentInstance{}, &karov1alpha1.AgentTeam{}).
+		WithObjects(agentSpec, team, instance).
+		Build()
+	rec := record.NewFakeRecorder(8)
+	r := &AgentInstanceReconciler{Client: c, Scheme: scheme, Recorder: rec}
+
+	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: tbNS, Name: "alice-inst"}})
+	if err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if res.RequeueAfter == 0 {
+		t.Error("expected RequeueAfter set so the binding-flip is picked up; got 0")
+	}
+
+	var after karov1alpha1.AgentInstance
+	if err := c.Get(context.Background(), types.NamespacedName{Namespace: tbNS, Name: "alice-inst"}, &after); err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if after.Status.Phase != karov1alpha1.AgentInstancePhasePending {
+		t.Errorf("phase = %q; want Pending", after.Status.Phase)
+	}
+	var foundCond bool
+	for _, cond := range after.Status.Conditions {
+		if cond.Reason == "BindingUnsatisfied" {
+			foundCond = true
+			if cond.Status != metav1.ConditionFalse {
+				t.Errorf("BindingUnsatisfied condition status = %q; want False", cond.Status)
+			}
+		}
+	}
+	if !foundCond {
+		t.Error("expected a BindingUnsatisfied condition; not found")
+	}
+
+	// Pod must not have been created.
+	var pods corev1.PodList
+	_ = c.List(context.Background(), &pods, client.InNamespace(tbNS))
+	if len(pods.Items) != 0 {
+		t.Errorf("expected 0 pods on Unbound team; got %d", len(pods.Items))
+	}
+}
+
+func TestAgentInstance_StartsWhenTeamBecomesReady(t *testing.T) {
+	// Same setup as the Unbound test but the team is now Ready. The
+	// AgentInstance reconciler should proceed past the binding check and
+	// at least ensure RBAC.
+	agentSpec := &karov1alpha1.AgentSpec{
+		ObjectMeta: metav1.ObjectMeta{Name: "alice", Namespace: tbNS, UID: "uid-alice"},
+		Spec: karov1alpha1.AgentSpecSpec{
+			ModelConfigRef: corev1.LocalObjectReference{Name: "anthropic-prod"},
+		},
+	}
+	team := &karov1alpha1.AgentTeam{
+		ObjectMeta: metav1.ObjectMeta{Name: "dev-team", Namespace: tbNS},
+		Spec: karov1alpha1.AgentTeamSpec{
+			Agents:        []karov1alpha1.AgentTeamMember{{AgentSpecRef: corev1.LocalObjectReference{Name: "alice"}, Role: "executor"}},
+			DispatcherRef: corev1.LocalObjectReference{Name: "dispatcher"},
+		},
+		Status: karov1alpha1.AgentTeamStatus{Phase: PhaseReady},
+	}
+	instance := &karov1alpha1.AgentInstance{
+		ObjectMeta: metav1.ObjectMeta{Name: "alice-inst", Namespace: tbNS},
+		Spec: karov1alpha1.AgentInstanceSpec{
+			AgentSpecRef: corev1.LocalObjectReference{Name: "alice"},
+		},
+	}
+
+	scheme := tbScheme(t)
+	// Need RBAC types since the reconciler will provision a Role+RoleBinding.
+	if err := addRBACScheme(scheme); err != nil {
+		t.Fatalf("add rbac: %v", err)
+	}
+	c := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithStatusSubresource(&karov1alpha1.AgentInstance{}, &karov1alpha1.AgentTeam{}).
+		WithObjects(agentSpec, team, instance).
+		Build()
+	r := &AgentInstanceReconciler{Client: c, Scheme: scheme, Recorder: record.NewFakeRecorder(8)}
+
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: tbNS, Name: "alice-inst"}}); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+
+	// SA should now exist -- proves the reconciler progressed past the
+	// binding check rather than short-circuiting on Unbound.
+	var sa corev1.ServiceAccount
+	if err := c.Get(context.Background(), types.NamespacedName{Namespace: tbNS, Name: "karo-agent-alice"}, &sa); err != nil {
+		t.Errorf("Ready team should let RBAC provisioning proceed; SA not created: %v", err)
+	}
+}
