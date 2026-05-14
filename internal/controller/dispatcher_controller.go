@@ -141,8 +141,13 @@ func (r *DispatcherReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				}
 			}
 
-			// Find or create an AgentMailbox for this agent.
-			mailboxName := fmt.Sprintf("%s-mailbox", agentSpecName)
+			// Find the AgentMailbox for this agent. Resolve the name through
+			// the dispatcher's messaging.mailboxPattern so the AgentTeam
+			// reconciler (which uses the same helper) and the Dispatcher
+			// agree on naming. Falls back to "{agentSpec}-mailbox" when
+			// no pattern is configured.
+			teamName := findTeamNameForAgent(ctx, r.Client, dispatcher.Namespace, agentSpecName)
+			mailboxName := MailboxNameForDispatcher(&dispatcher, teamName, agentSpecName)
 			var mailbox karov1alpha1.AgentMailbox
 			mailboxKey := types.NamespacedName{Name: mailboxName, Namespace: dispatcher.Namespace}
 			if err := r.Get(ctx, mailboxKey, &mailbox); err != nil {

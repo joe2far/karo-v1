@@ -120,9 +120,22 @@ func (r *AgentTeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 }
 
 // ensureMailboxForMember ensures an AgentMailbox exists for the given team member.
-// If one already exists, it is left unchanged. If not, a new one is created.
+// If one already exists (by spec.agentSpecRef, regardless of its name) it is
+// left unchanged. Otherwise we create one whose name follows the team's
+// Dispatcher mailboxPattern (default "{agentSpec}-mailbox") so the
+// Dispatcher and AgentInstance reconcilers find it on the first try.
 func (r *AgentTeamReconciler) ensureMailboxForMember(ctx context.Context, team *karov1alpha1.AgentTeam, member *karov1alpha1.AgentTeamMember) error {
-	mailboxName := fmt.Sprintf("%s-%s-mailbox", team.Name, member.AgentSpecRef.Name)
+	// Bail out if a mailbox is already bound to this AgentSpec, regardless
+	// of its name. This handles legacy team mailboxes named
+	// "<team>-<agent>-mailbox" without creating a duplicate under the new
+	// pattern.
+	if existing := FindMailboxForAgent(ctx, r.Client, team.Namespace, member.AgentSpecRef.Name); existing != nil {
+		return nil
+	}
+
+	// Resolve the mailbox name from the team's Dispatcher pattern when
+	// available. Falls back to "{agentSpec}-mailbox".
+	mailboxName := r.resolveMailboxNameForMember(ctx, team, member)
 
 	var existingMailbox karov1alpha1.AgentMailbox
 	key := types.NamespacedName{Name: mailboxName, Namespace: team.Namespace}
@@ -172,6 +185,23 @@ func (r *AgentTeamReconciler) ensureMailboxForMember(ctx context.Context, team *
 	}
 
 	return nil
+}
+
+// resolveMailboxNameForMember looks up the team's Dispatcher (if any) and
+// resolves its messaging.mailboxPattern to a concrete mailbox name. Returns
+// the legacy default ("<agentSpec>-mailbox") when no dispatcher exists or
+// when fetching it fails -- we don't want to block mailbox creation on a
+// transient Get error.
+func (r *AgentTeamReconciler) resolveMailboxNameForMember(ctx context.Context, team *karov1alpha1.AgentTeam, member *karov1alpha1.AgentTeamMember) string {
+	pattern := ""
+	if team.Spec.DispatcherRef.Name != "" {
+		var d karov1alpha1.Dispatcher
+		key := types.NamespacedName{Name: team.Spec.DispatcherRef.Name, Namespace: team.Namespace}
+		if err := r.Get(ctx, key, &d); err == nil {
+			pattern = d.Spec.Messaging.MailboxPattern
+		}
+	}
+	return MailboxName(pattern, team.Name, member.AgentSpecRef.Name)
 }
 
 func (r *AgentTeamReconciler) SetupWithManager(mgr ctrl.Manager) error {

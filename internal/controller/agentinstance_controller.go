@@ -61,6 +61,14 @@ type EffectiveBindings struct {
 	// resolvedEndpoint to inject the right env vars onto the agent
 	// container. nil if the AgentSpec's modelConfigRef can't be resolved.
 	ModelConfig *karov1alpha1.ModelConfig
+
+	// MailboxName is the actual AgentMailbox name for this AgentSpec,
+	// resolved by spec.agentSpecRef. Avoids the legacy "{agentSpec}-mailbox"
+	// vs AgentTeam's "{team}-{agentSpec}-mailbox" naming disagreement.
+	// Falls back to the legacy "{agentSpec}-mailbox" when no mailbox has
+	// been created yet so the sidecar's KARO_MAILBOX env still resolves
+	// once the AgentTeam reconciler finishes its first pass.
+	MailboxName string
 }
 
 // AgentInstanceReconciler reconciles a AgentInstance object
@@ -76,11 +84,8 @@ func (r *AgentInstanceReconciler) handleOnDemandStart(ctx context.Context, insta
 		return ctrl.Result{}, false, nil
 	}
 
-	mailboxName := fmt.Sprintf("%s-mailbox", agentSpec.Name)
-	var mailbox karov1alpha1.AgentMailbox
-	mailboxKey := types.NamespacedName{Name: mailboxName, Namespace: instance.Namespace}
-
-	if err := r.Get(ctx, mailboxKey, &mailbox); err != nil {
+	mailbox := FindMailboxForAgent(ctx, r.Client, instance.Namespace, agentSpec.Name)
+	if mailbox == nil {
 		if instance.Status.Phase == "" || instance.Status.Phase == karov1alpha1.AgentInstancePhasePending {
 			instance.Status.Phase = karov1alpha1.AgentInstancePhaseHibernated
 			setCondition(&instance.Status.Conditions, metav1.Condition{
@@ -401,6 +406,16 @@ func (r *AgentInstanceReconciler) resolveEffectiveBindings(ctx context.Context, 
 		// flow back through the AgentSpec/AgentInstance conditions.
 	}
 
+	// Resolve the mailbox name by AgentSpec ref so we agree with whichever
+	// name the AgentTeam reconciler picked. Fall back to the legacy default
+	// when no mailbox exists yet (AgentTeam reconcile is async; the
+	// AgentInstance reconciler may run first on a cold cluster).
+	if mb := FindMailboxForAgent(ctx, r.Client, agentSpec.Namespace, agentSpec.Name); mb != nil {
+		bindings.MailboxName = mb.Name
+	} else {
+		bindings.MailboxName = MailboxName("", "", agentSpec.Name)
+	}
+
 	return bindings, nil
 }
 
@@ -470,7 +485,10 @@ func (r *AgentInstanceReconciler) buildPod(instance *karov1alpha1.AgentInstance,
 	}
 
 	// MCP sidecar container
-	mailboxName := fmt.Sprintf("%s-mailbox", agentSpec.Name)
+	mailboxName := MailboxName("", "", agentSpec.Name)
+	if bindings != nil && bindings.MailboxName != "" {
+		mailboxName = bindings.MailboxName
+	}
 	sidecar := corev1.Container{
 		Name:  "agent-runtime-mcp",
 		Image: AgentRuntimeMCPImage(),
