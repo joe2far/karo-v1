@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "agent-runtime-mcp": {
+      "command": "/usr/local/bin/agent-runtime-mcp",
+      "args": [],
+      "env": {
+        "KARO_NAMESPACE": "${KARO_NAMESPACE}",
+        "KARO_AGENT_INSTANCE": "${KARO_AGENT_INSTANCE}",
+        "KARO_AGENT_SPEC": "${KARO_AGENT_SPEC}",
+        "KARO_MAILBOX": "${KARO_MAILBOX}"
+      }
+    }
+  }
+}
