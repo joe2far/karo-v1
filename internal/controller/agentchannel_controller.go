@@ -95,7 +95,10 @@ func (r *AgentChannelReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, nil
 	}
 
-	// Ensure the gateway Deployment + Service exist.
+	// Ensure the gateway Deployment + Service exist, IFF the operator has
+	// opted in via KARO_ENABLE_CHANNEL_GATEWAY=1. Without it, the
+	// GatewayManager is nil (see cmd/main.go), the Deployment isn't
+	// created, and we surface a condition explaining the path.
 	if r.GatewayManager != nil {
 		if err := r.GatewayManager.EnsureGateway(ctx, &ch); err != nil {
 			logger.Error(err, "failed to ensure channel gateway")
@@ -135,6 +138,18 @@ func (r *AgentChannelReconciler) Reconcile(ctx context.Context, req ctrl.Request
 				Message:            "Gateway deployment is not yet ready",
 			})
 		}
+	} else {
+		// Gateway disabled. Surface a steady-state condition so users
+		// know the approval round-trip runs through `kubectl annotate`
+		// rather than a Slack/Telegram pod.
+		setCondition(&ch.Status.Conditions, metav1.Condition{
+			Type:               "GatewayReady",
+			Status:             metav1.ConditionTrue,
+			ObservedGeneration: ch.Generation,
+			LastTransitionTime: metav1.Now(),
+			Reason:             "GatewayDisabled",
+			Message:            "Channel gateway Deployment disabled (v0.4.0-alpha). Approval verdicts apply via karo.dev/approval-<task> annotations on the TaskGraph.",
+		})
 	}
 
 	// All credentials validated — set phase to Active.
