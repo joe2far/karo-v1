@@ -411,7 +411,7 @@ You've now touched every CRD with a runtime role. To go further:
   Start from the [local-deployment guide](../local-deployment-guide.md)
   and the [GKE deployment guide](../gke-deployment-guide.md).
 - **Custom harnesses** — KARO is framework-agnostic. The
-  [agent-runtime-mcp spec section](../karo-spec-v0.4.0-alpha.md) shows
+  [agent-runtime-mcp spec section](../karo-spec.md) shows
   the 8 MCP tools any harness must speak.
 
 When you find rough edges or steps that didn't work as the tutorial

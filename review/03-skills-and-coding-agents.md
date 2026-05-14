@@ -22,7 +22,7 @@ The closest thing to a skill in v0.4.0-alpha is `AgentCapability.skillPrompt`. P
 
 No `Skill` CRD, no `skillRef`, no eval-cases-attached-to-skill, no cross-team sharing.
 
-The spec doc acknowledges the gap (`docs/karo-spec-v0.4.0-alpha.md` ~L4714: "Skills/plugins system is incomplete — no bundled registry or marketplace"; ~L6009 lists `Skill` CRD as future work).
+The spec doc acknowledges the gap (`docs/karo-spec.md` ~L4714: "Skills/plugins system is incomplete — no bundled registry or marketplace"; ~L6009 lists `Skill` CRD as future work).
 
 ### Verdict
 
