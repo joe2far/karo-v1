@@ -708,4 +708,4 @@ For production hardening:
 - **GKE deployment**: Workload Identity, Artifact Registry, Config Connector →
   [GKE deployment guide](../gke-deployment-guide.md)
 - **Full spec**: all 15 CRDs, every field →
-  [KARO specification v0.4.0-alpha](../karo-spec-v0.4.0-alpha.md)
+  [KARO specification](../karo-spec.md)

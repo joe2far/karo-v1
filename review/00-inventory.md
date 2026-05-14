@@ -15,7 +15,7 @@ The README's "Project Structure" section enumerates:
 ```
 api/v1alpha1/        cmd/{main.go,agent-runtime-mcp/}        internal/{controller,gateway,dag,eval,git,runtime}
 harness/{goose,claude-code,claw-code,open-code}             charts/karo/        config/{crd/bases,rbac,samples}
-docs/karo-spec-v0.4.0-alpha.md
+docs/karo-spec.md
 ```
 
 Disk reality:
@@ -48,7 +48,7 @@ Disk reality:
 | `config/crd/bases/` | yes | yes | 14 generated CRD YAMLs |
 | `config/rbac/` | yes | **no, only `config/samples/`** | The `config/rbac/` directory is not present; only `config/samples/` is. README claim is wrong. |
 | `config/samples/` | yes | yes | 19 sample YAMLs (14 CRDs + 1 agentgateway integration + 3 variants + 2 gemma-4 modelconfigs) |
-| `docs/karo-spec-v0.4.0-alpha.md` | yes | yes | 6091 lines |
+| `docs/karo-spec.md` | yes | yes | 6091 lines |
 | `docs/tutorials/` | not in structure block but linked elsewhere | yes | 11 tutorial files (00–09 + README) |
 | `examples/` | not in structure | yes | 8 team example directories |
 | `test/e2e/`, `test/utils/` | not in structure | yes | one Ginkgo spec; depends on kubectl |

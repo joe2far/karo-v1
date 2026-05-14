@@ -231,7 +231,7 @@ See [`config/samples/`](config/samples/) for complete examples of all 14 CRDs, i
 │   ├── rbac/              # Generated RBAC
 │   └── samples/           # Sample manifests for all CRDs
 └── docs/
-    └── karo-spec-v0.4.0-alpha.md  # Full specification
+    └── karo-spec.md               # Full specification
 ```
 
 ## Documentation
@@ -239,7 +239,7 @@ See [`config/samples/`](config/samples/) for complete examples of all 14 CRDs, i
 - [**Tutorials**](docs/tutorials/README.md) -- Hands-on walkthroughs, in order, from `make local-up` to a multi-agent team with approvals. Start here if you're new.
 - [Local deployment guide](docs/local-deployment-guide.md) -- kind / k3d / minikube setup details, troubleshooting, image loading.
 - [EKS deployment guide](docs/eks-deployment-guide.md), [GKE deployment guide](docs/gke-deployment-guide.md) -- Production deployment paths.
-- [Full Specification (v0.4.0-alpha)](docs/karo-spec-v0.4.0-alpha.md) -- Complete spec with all CRD definitions, Go types, controller flows, and implementation details (~5,200 lines).
+- [Full Specification](docs/karo-spec.md) -- Complete spec with all CRD definitions, Go types, controller flows, and implementation details (~5,200 lines).
 
 ## Development
 

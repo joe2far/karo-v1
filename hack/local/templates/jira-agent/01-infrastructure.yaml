@@ -1,7 +1,7 @@
 ---
 # Anthropic Sonnet 4 — used by the Jira agent.
 # Edit the model name to switch between Sonnet/Opus/Haiku, or to a Vertex /
-# Bedrock provider (see docs/karo-spec-v0.4.0-alpha.md for ModelConfig fields).
+# Bedrock provider (see docs/karo-spec.md for ModelConfig fields).
 apiVersion: karo.dev/v1alpha1
 kind: ModelConfig
 metadata:

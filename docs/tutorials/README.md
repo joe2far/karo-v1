@@ -10,7 +10,7 @@ namespace so you can blow it away and start over without affecting your
 other work.
 
 > If you're new to the project: this is the right starting point. The
-> [full specification](../karo-spec-v0.4.0-alpha.md) is the reference
+> [full specification](../karo-spec.md) is the reference
 > document; these tutorials are the on-ramp.
 
 > **What ships in v0.4.0-alpha:** the review pass in `review/` enumerates

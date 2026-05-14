@@ -4,11 +4,11 @@
 
 You are implementing **KARO (Kubernetes Agent Runtime Orchestrator)** — a Kubernetes-native operator that provides first-class CRD primitives for deploying, orchestrating, and governing AI agents at scale.
 
-The complete specification is in `docs/karo-spec-v0.4.0-alpha.md` in this repository. **Read the entire spec before writing any code.** The spec is the single source of truth — it contains all CRD definitions, Go type definitions, controller reconciliation flows, implementation order, and code examples. Do not deviate from it.
+The complete specification is in `docs/karo-spec.md` in this repository. **Read the entire spec before writing any code.** The spec is the single source of truth — it contains all CRD definitions, Go type definitions, controller reconciliation flows, implementation order, and code examples. Do not deviate from it.
 
 ## Project Setup
 
-1. **Read the spec first.** Open and thoroughly read `karo-spec-v0.4.0-alpha.md`. It contains everything you need:
+1. **Read the spec first.** Open and thoroughly read `karo-spec.md`. It contains everything you need:
    - 15 CRD definitions with full YAML examples and Go type definitions
    - Controller reconciliation flow diagrams for every controller
    - Implementation code examples (reconcilers, DAG walking, eval gate runner, message delivery, mutation validation, binding resolution)
@@ -147,7 +147,7 @@ Per spec §11, ship a complete shareable/private split example:
 
 ```bash
 # Read the spec
-cat docs/karo-spec-v0.4.0-alpha.md
+cat docs/karo-spec.md
 
 # Then scaffold
 mkdir -p /tmp/karo-build && cd /tmp/karo-build

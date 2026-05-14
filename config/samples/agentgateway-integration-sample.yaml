@@ -8,7 +8,7 @@
 #                               └► HTTPRoute(gateway.networking.k8s.io/v1)
 #                                  attached to the user-owned Gateway
 #
-# See docs/karo-spec-v0.4.0-alpha.md §15 for the full contract.
+# See docs/karo-spec.md §15 for the full contract.
 
 ---
 # 1. (Pre-requisite, user-owned) — the native Gateway API resources that run
