@@ -14,6 +14,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	karov1alpha1 "github.com/joe2far/karo/api/v1alpha1"
+	"github.com/joe2far/karo/internal/metrics"
 )
 
 // +kubebuilder:rbac:groups=karo.dev,resources=agentmailboxes,verbs=get;list;watch;create;update;patch;delete
@@ -81,6 +82,18 @@ func (r *AgentMailboxReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if mailbox.Status.PendingCount > 0 {
 		r.wakeHibernatedAgents(ctx, &mailbox)
 	}
+
+	// Mailbox depth + cap gauge. Both are dashboard staples.
+	maxPending := mailbox.Spec.MaxPendingMessages
+	if maxPending == 0 {
+		maxPending = 100
+	}
+	metrics.MailboxPendingMessages.WithLabelValues(
+		mailbox.Namespace, mailbox.Name, mailbox.Spec.AgentSpecRef.Name,
+	).Set(float64(mailbox.Status.PendingCount))
+	metrics.MailboxMaxPending.WithLabelValues(
+		mailbox.Namespace, mailbox.Name, mailbox.Spec.AgentSpecRef.Name,
+	).Set(float64(maxPending))
 
 	// Set Active condition
 	activeCondition := metav1.Condition{

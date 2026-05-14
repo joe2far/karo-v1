@@ -42,6 +42,7 @@ import (
 	"github.com/joe2far/karo/internal/channel"
 	"github.com/joe2far/karo/internal/controller"
 	"github.com/joe2far/karo/internal/gateway"
+	_ "github.com/joe2far/karo/internal/metrics" // register karo_* metrics on controller-runtime's registry
 	"github.com/joe2far/karo/internal/network"
 	"github.com/joe2far/karo/internal/policy"
 	// +kubebuilder:scaffold:imports

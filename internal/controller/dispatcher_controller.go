@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	karov1alpha1 "github.com/joe2far/karo/api/v1alpha1"
+	"github.com/joe2far/karo/internal/metrics"
 )
 
 // +kubebuilder:rbac:groups=karo.dev,resources=dispatchers,verbs=get;list;watch;create;update;patch;delete
@@ -195,6 +196,10 @@ func (r *DispatcherReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			totalDispatched++
 			inFlight++
 			pendingTasks--
+
+			metrics.TaskTransitionsTotal.WithLabelValues(
+				dispatcher.Namespace, string(karov1alpha1.TaskPhaseOpen), string(karov1alpha1.TaskPhaseDispatched),
+			).Inc()
 
 			r.Recorder.Event(&dispatcher, "Normal", "TaskDispatched",
 				fmt.Sprintf("Task %s dispatched to %s", taskID, agentSpecName))

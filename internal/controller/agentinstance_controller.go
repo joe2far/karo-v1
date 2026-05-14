@@ -20,6 +20,7 @@ import (
 
 	karov1alpha1 "github.com/joe2far/karo/api/v1alpha1"
 	gitinjector "github.com/joe2far/karo/internal/git"
+	"github.com/joe2far/karo/internal/metrics"
 	"github.com/joe2far/karo/internal/policy"
 )
 
@@ -337,10 +338,38 @@ func (r *AgentInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	}
 	setCondition(&instance.Status.Conditions, condition)
 
+	// Emit metrics for the dashboard's context-token + agent-instance
+	// gauges. agent_instances_total is a per-phase gauge: reset our own
+	// label combination each reconcile so a phase transition deletes the
+	// previous phase's label count for this instance.
+	metrics.AgentContextTokensUsed.WithLabelValues(instance.Namespace, instance.Name).
+		Set(float64(instance.Status.ContextTokensUsed))
+	if max := agentSpec.Spec.MaxContextTokens; max > 0 {
+		metrics.AgentContextTokensMax.WithLabelValues(instance.Namespace, instance.Name).
+			Set(float64(max))
+	}
+	// Clear any stale phase label for this instance and set the current
+	// one to 1. Cardinality stays bounded by (live instances * phases).
+	for _, p := range []karov1alpha1.AgentInstancePhase{
+		karov1alpha1.AgentInstancePhasePending,
+		karov1alpha1.AgentInstancePhaseRunning,
+		karov1alpha1.AgentInstancePhaseIdle,
+		karov1alpha1.AgentInstancePhaseHibernated,
+		karov1alpha1.AgentInstancePhaseTerminated,
+	} {
+		if p == instance.Status.Phase {
+			metrics.AgentInstancesTotal.WithLabelValues(instance.Namespace, agentSpec.Name, string(p)).Set(1)
+		} else {
+			metrics.AgentInstancesTotal.DeleteLabelValues(instance.Namespace, agentSpec.Name, string(p))
+		}
+	}
+
 	if err := r.Status().Update(ctx, &instance); err != nil {
 		logger.Error(err, "unable to update AgentInstance status")
+		metrics.ReconcileErrorTotal.WithLabelValues("AgentInstance").Inc()
 		return ctrl.Result{}, err
 	}
+	metrics.ReconcileTotal.WithLabelValues("AgentInstance", "success").Inc()
 
 	logger.Info("reconciled AgentInstance", "phase", instance.Status.Phase, "pod", podName)
 	return ctrl.Result{}, nil
