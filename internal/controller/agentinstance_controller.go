@@ -53,6 +53,12 @@ type EffectiveBindings struct {
 	// EnsureAgentRBAC. buildPod stamps this onto Pod.Spec.ServiceAccountName
 	// so the sidecar's MCP tools have the karo.dev/* verbs they need.
 	ServiceAccountName string
+
+	// ModelConfig is the fully resolved ModelConfig for the agent. buildPod
+	// reads its provider, apiKeySecret, bedrock/vertex blocks, and gateway
+	// resolvedEndpoint to inject the right env vars onto the agent
+	// container. nil if the AgentSpec's modelConfigRef can't be resolved.
+	ModelConfig *karov1alpha1.ModelConfig
 }
 
 // AgentInstanceReconciler reconciles a AgentInstance object
@@ -216,11 +222,27 @@ func (r *AgentInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		logger.Error(err, "failed to resolve effective bindings")
 	}
 
+	// Surface a config-level error before we provision RBAC -- e.g.
+	// provider=bedrock but no spec.bedrock block. We still proceed to create
+	// the SA so the user can fix the ModelConfig in place, but the event
+	// makes the problem visible without having to read agent-container logs.
+	var modelConfig *karov1alpha1.ModelConfig
+	if bindings != nil {
+		modelConfig = bindings.ModelConfig
+	}
+	if err := validateProviderForCredentials(modelConfig); err != nil {
+		r.Recorder.Eventf(&instance, corev1.EventTypeWarning, "ModelConfigInvalid",
+			"%v", err)
+	}
+
 	// Ensure the per-AgentSpec ServiceAccount + Role + RoleBinding exist
 	// before we create the pod, so the agent-runtime-mcp sidecar's MCP tool
 	// calls land with karo.dev/* permissions instead of the namespace default
-	// SA's empty permission set.
-	saName, err := EnsureAgentRBAC(ctx, r.Client, r.Scheme, &agentSpec)
+	// SA's empty permission set. The SA also receives provider-specific
+	// annotations (IRSA arn for Bedrock, Workload Identity for Vertex) so
+	// cloud SDKs in the agent container can exchange the projected token.
+	saAnnotations := modelProviderSAAnnotations(modelConfig)
+	saName, err := EnsureAgentRBAC(ctx, r.Client, r.Scheme, &agentSpec, saAnnotations)
 	if err != nil {
 		logger.Error(err, "unable to ensure agent RBAC")
 		r.Recorder.Eventf(&instance, corev1.EventTypeWarning, "AgentRBACFailed",
@@ -366,6 +388,17 @@ func (r *AgentInstanceReconciler) resolveEffectiveBindings(ctx context.Context, 
 		// creation; the SandboxClass controller will surface the gap.
 	}
 
+	if bindings.ModelConfigRef != "" {
+		var mc karov1alpha1.ModelConfig
+		if err := r.Get(ctx, types.NamespacedName{Name: bindings.ModelConfigRef, Namespace: agentSpec.Namespace}, &mc); err == nil {
+			bindings.ModelConfig = &mc
+		}
+		// Missing ModelConfig is a real problem -- the AgentSpec reconciler
+		// already gates AgentSpec readiness on it. We let pod build proceed
+		// here so the user can see the pod come up and the readiness signal
+		// flow back through the AgentSpec/AgentInstance conditions.
+	}
+
 	return bindings, nil
 }
 
@@ -418,6 +451,12 @@ func (r *AgentInstanceReconciler) buildPod(instance *karov1alpha1.AgentInstance,
 		if bindings.SandboxClassRef != "" {
 			envVars = append(envVars, corev1.EnvVar{Name: "KARO_SANDBOX_CLASS", Value: bindings.SandboxClassRef})
 		}
+		// Provider-specific model env: ANTHROPIC_API_KEY / OPENAI_API_KEY
+		// (valueFrom: secretKeyRef), AWS_REGION + AWS_BEDROCK_MODEL_ID for
+		// Bedrock, CLOUD_ML_REGION + ANTHROPIC_VERTEX_PROJECT_ID for Vertex,
+		// plus the gateway-resolved base URL when gatewayRef is in use.
+		// Without this every harness errors at the first model call.
+		envVars = append(envVars, modelProviderEnv(bindings.ModelConfig)...)
 	}
 
 	// Main agent container

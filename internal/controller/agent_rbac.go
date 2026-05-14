@@ -100,10 +100,13 @@ var agentRoleRules = []rbacv1.PolicyRule{
 // Resources are owned by the AgentSpec so they cascade-delete when the
 // AgentSpec is deleted.
 //
-// Returns the SA name so callers can stamp it onto pod specs. The same SA is
-// also the binding target for per-provider Workload Identity / IRSA
-// annotations that buildPod applies based on the ModelConfig provider.
-func EnsureAgentRBAC(ctx context.Context, c client.Client, scheme *runtime.Scheme, agentSpec *karov1alpha1.AgentSpec) (string, error) {
+// saAnnotations is the per-provider annotation set (IRSA for Bedrock,
+// Workload Identity for Vertex) that the AgentInstance reconciler computes
+// from the resolved ModelConfig. We apply them to the SA so cloud SDKs in
+// the agent container can exchange the projected token for cloud credentials.
+//
+// Returns the SA name so callers can stamp it onto pod specs.
+func EnsureAgentRBAC(ctx context.Context, c client.Client, scheme *runtime.Scheme, agentSpec *karov1alpha1.AgentSpec, saAnnotations map[string]string) (string, error) {
 	saName := AgentSAName(agentSpec.Name)
 	labels := map[string]string{
 		"app.kubernetes.io/managed-by": "karo-operator",
@@ -112,13 +115,17 @@ func EnsureAgentRBAC(ctx context.Context, c client.Client, scheme *runtime.Schem
 
 	sa := &corev1.ServiceAccount{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      saName,
-			Namespace: agentSpec.Namespace,
-			Labels:    labels,
+			Name:        saName,
+			Namespace:   agentSpec.Namespace,
+			Labels:      labels,
+			Annotations: saAnnotations,
 		},
 	}
 	if err := upsert(ctx, c, scheme, agentSpec, sa, func() {
 		sa.Labels = labels
+		// Replace annotations on every reconcile so a ModelConfig switch
+		// (e.g. Bedrock -> Vertex) cleanly removes the stale annotation.
+		sa.Annotations = saAnnotations
 	}); err != nil {
 		return "", fmt.Errorf("ensure ServiceAccount %s/%s: %w", agentSpec.Namespace, saName, err)
 	}
