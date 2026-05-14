@@ -16,9 +16,15 @@ images:
 
 installCRDs: true
 
+# Admission webhook plumbing is wired in the chart but the operator
+# binary does not register handlers yet (DAG cycle, RequireUnbound,
+# SlingNotPermitted are tracked under review/05-verdict.md C6 / C7).
+# Leave webhook.enabled=false until the first webhook ships; flipping it on
+# previously caused `helm install` to block on a cert secret no template
+# created.
 webhook:
-  enabled: true
-  certManagerEnabled: true
+  enabled: false
+  certManagerEnabled: false
 
 rbac:
   create: true

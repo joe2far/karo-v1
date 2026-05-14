@@ -30,7 +30,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
-	"sigs.k8s.io/controller-runtime/pkg/webhook"
+	// Admission webhooks are not registered in v0.4.0-alpha; the spec calls
+	// for several (DAG cycle, RequireUnbound, SlingNotPermitted) but none
+	// has handlers yet. Importing controller-runtime/pkg/webhook just to
+	// build an empty server caused the Helm chart to default
+	// webhook.enabled=true and mount a cert secret no template created,
+	// which blocked the first `helm install`. Reintroduce this import when
+	// the first admission webhook ships.
 
 	karov1alpha1 "github.com/joe2far/karo/api/v1alpha1"
 	"github.com/joe2far/karo/internal/channel"
@@ -79,16 +85,13 @@ func main() {
 		tlsOpts = append(tlsOpts, disableHTTP2)
 	}
 
-	webhookServer := webhook.NewServer(webhook.Options{
-		TLSOpts: tlsOpts,
-	})
+	_ = tlsOpts // kept for the future webhook server (see import comment).
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme: scheme,
 		Metrics: metricsserver.Options{
 			BindAddress: metricsAddr,
 		},
-		WebhookServer:          webhookServer,
 		HealthProbeBindAddress: probeAddr,
 		LeaderElection:         enableLeaderElection,
 		LeaderElectionID:       "5e9e361f.karo.dev",
