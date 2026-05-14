@@ -3,6 +3,64 @@
 
 ---
 
+### Implementation Status (rolling addendum)
+
+This spec is the design source of truth. Where the shipped code has
+moved beyond what individual sections describe, the deltas are
+consolidated here so a reader can hit the spec front-to-back and still
+end up with a faithful picture of what's actually in the repo.
+
+- **CRD count is 16, not 15.** `Skill` graduated from the v1beta1
+  roadmap into the v1alpha1 set. It is namespace-scoped and addressable
+  from `AgentCapability.skillRef` (`api/v1alpha1/skill_types.go`,
+  `api/v1alpha1/agentspec_types.go`). The §5 CRD Reference still
+  documents 15; treat Skill as the 16th and see the addendum in §15a
+  below.
+- **AgentLoop cron triggers fire in-process.** The §6 reconciliation
+  diagram still shows "Create backing CronJob" — that path is gone. The
+  AgentLoop controller now parses cron schedules with `robfig/cron/v3`
+  and requeues at the next fire-time. No `karo-loop-trigger` image is
+  built or shipped. See `internal/controller/agentloop_controller.go`
+  (`evaluateCronTriggers`).
+- **Channel gateway is opt-in via env var.** The AgentChannel
+  Deployment + Service that proxy Slack/Telegram/Discord/Teams traffic
+  are only created when the operator is started with
+  `KARO_ENABLE_CHANNEL_GATEWAY=1`. Without it, the controller's
+  `GatewayManager` is nil and the channel surfaces a condition
+  explaining the path (see `cmd/main.go`, `internal/controller/agentchannel_controller.go`).
+  This keeps a minimal kind install from pulling a gateway image it
+  doesn't need.
+- **Reference harnesses are six, not three.** §10 documents Goose,
+  Claude Code, and Claw Code. The repo also ships `harness/open-code/`,
+  `harness/codex/`, and `harness/gemini-cli/`. The runtime contract
+  (MCP-over-stdio, 8 tools) is identical across all six — they're all
+  thin wrappers over `agent-runtime-mcp`.
+- **CLI is a Go binary with a v1alpha1 subset.** `cmd/karo/main.go`
+  implements `list`, `agents`, `mailbox`, `sling`, `task list|watch`,
+  `events tail`, `logs`, `describe`, `dev down`, and `doctor`.
+  `karo sling` addresses a specific agent as `<ns>/<agent>` (not just
+  `<team>`); the team-only form is deferred. `karo dev up`,
+  `karo team scaffold`, `karo binding generate`, and `karo mailbox tail`
+  are not yet implemented — `karo dev up` is currently delivered via
+  `make local-up` (which shells out to `hack/local/up.sh`). See §11 for
+  the full target surface and the gaps.
+- **Local bring-up entry point is `make local-up`.** §11 describes
+  `karo dev up` as the one-command bring-up; the current driver is
+  `make local-up` / `make local-dev-team` / `make local-down`
+  (`Makefile`, `hack/local/up.sh`). The CLI's `karo dev down` already
+  delegates to `hack/local/down.sh`; `karo dev up` will fold the same
+  way once the team-scaffold / binding-generate commands land.
+- **`karo doctor`** is an unspec'd convenience: smoke-checks that CRDs
+  are installed, the operator pod is Running, an agent's
+  ServiceAccount / Role / RoleBinding exist, and the mailbox the
+  Dispatcher will look for has been created. Useful as the first thing
+  to run after `make local-up`.
+
+The §15 Roadmap below has been updated to reflect these moves
+(Skill out of v1beta1, harness list expanded, CLI deltas noted).
+
+---
+
 ## Table of Contents
 
 1. [Overview](#overview)
@@ -27,7 +85,7 @@
 
 **KARO** (Kubernetes Agent Runtime Orchestrator) is a Kubernetes-native operator that provides first-class primitives for deploying, orchestrating, and governing AI agents at scale. KARO treats agents as schedulable, observable, and governable Kubernetes workloads — not as scripts or ephemeral processes.
 
-KARO introduces fifteen Custom Resource Definitions (CRDs) that model every layer of an agent system: model configuration, identity, team grouping, memory, tooling, sandboxing, scheduling, task orchestration, dispatch, messaging, evaluation, policy, human communication channels, and per-environment binding overlays. Together they form a complete declarative API surface for multi-agent systems on Kubernetes. Request-level gateway concerns (rate limits, budgets, provider failover, unified observability) are delegated to [agentgateway.dev](https://github.com/agentgateway/agentgateway) — KARO translates `ModelConfig` / `ToolSet` resources into native `AgentgatewayBackend` + Gateway API `HTTPRoute` objects rather than modelling the gateway with its own CRD. See Section 16 for the integration contract.
+KARO introduces sixteen Custom Resource Definitions (CRDs) that model every layer of an agent system: model configuration, identity, team grouping, memory, tooling, reusable skills, sandboxing, scheduling, task orchestration, dispatch, messaging, evaluation, policy, human communication channels, and per-environment binding overlays. Together they form a complete declarative API surface for multi-agent systems on Kubernetes. (The §5 CRD Reference details fifteen of these; `Skill` is documented in §15a, and the Implementation Status note above tracks the move from the v1beta1 roadmap into v1alpha1.) Request-level gateway concerns (rate limits, budgets, provider failover, unified observability) are delegated to [agentgateway.dev](https://github.com/agentgateway/agentgateway) — KARO translates `ModelConfig` / `ToolSet` resources into native `AgentgatewayBackend` + Gateway API `HTTPRoute` objects rather than modelling the gateway with its own CRD. See Section 16 for the integration contract.
 
 **API Group:** `karo.dev`
 **Initial Version:** `v1alpha1`
@@ -2479,6 +2537,31 @@ sequenceDiagram
 
 **v0.4.0:** New CRD (14th). CRD count: 13 → 14.
 
+**Feature gate (operator env var): `KARO_ENABLE_CHANNEL_GATEWAY`.** The
+AgentChannel controller's job has two halves: (1) reconciling the
+CRD's status / approval / handoff state, which always runs, and (2)
+managing the channel-gateway **Deployment + Service** that proxies
+Slack / Telegram / Discord / Teams traffic into the cluster. The
+second half is opt-in: it only runs when the operator is started with
+`KARO_ENABLE_CHANNEL_GATEWAY=1` (see `cmd/main.go`). Without the flag,
+the controller's `GatewayManager` is nil, the Deployment / Service are
+not created, and the AgentChannel surfaces a
+`GatewayDisabled` condition explaining the path. This keeps a
+minimal kind install from pulling a gateway image it doesn't need
+(useful for `make local-up` smoke tests and the stub-provider
+tutorials) while still letting production clusters opt in by setting
+the env var on the operator Deployment (see
+`charts/karo/templates/deployment.yaml`). The
+`charts/karo/values.yaml` exposes `channelGateway.enabled` as the
+Helm-level toggle that controls the env var.
+
+Implementation references:
+- `internal/controller/agentchannel_controller.go` — gates
+  `EnsureGateway` on `r.GatewayManager != nil`.
+- `internal/controller/images.go` — image override variables
+  (only consulted when `KARO_ENABLE_CHANNEL_GATEWAY=1`).
+- `cmd/main.go` — env-var → `GatewayManager` wiring.
+
 ```yaml
 apiVersion: karo.dev/v1alpha1
 kind: AgentChannel
@@ -3084,6 +3167,67 @@ The team chart can be `helm push`'d to an OCI registry and consumed by anyone. T
 
 ---
 
+### 15a. Skill (promoted from v1beta1 roadmap)
+
+**Purpose:** A `Skill` is a reusable capability bundle — a prompt plus
+an advisory list of required tools plus a set of eval cases the skill
+is expected to pass — that an `AgentCapability` can attach to via
+`skillRef`. It lets a team ship one "code-reviewer" or
+"slack-summariser" skill and reuse it across multiple agents without
+copy-pasting prompts into each `AgentSpec`.
+
+**Why this is a v1alpha1 CRD, not a v1beta1.** Inline
+`AgentCapability.skillPrompt` is fine for a single agent, but anything
+with two or more agents that share a behaviour ends up duplicating
+prompt blocks. The Skill CRD collapses that into one object addressed
+by name. We promoted it into v1alpha1 once the sample team chart
+started reusing the same review prompt across the coder and reviewer
+agents.
+
+**Scope:** Namespace-scoped. Cross-namespace sharing is by deliberate
+duplication or by an external publishing pipeline (publish to a
+shared-skills namespace, mirror into team namespaces). The operator
+does not chase cross-namespace refs — this keeps RBAC simple and
+matches how every other KARO CRD scopes.
+
+**Go types (excerpt — see `api/v1alpha1/skill_types.go` for the full
+definition):**
+
+```go
+type SkillSpec struct {
+    DisplayName   string             `json:"displayName,omitempty"`
+    Description   string             `json:"description,omitempty"`
+    // Prompt is the skill content: a single block of text the agent
+    // uses when this skill is in scope. Either inline or via a
+    // ConfigMap. v1beta1 will add OCI / Git content references here.
+    Prompt        SystemPromptConfig `json:"prompt"`
+    // RequiredTools lists tool names the skill assumes are available.
+    // Advisory: AgentCapability.requiredTools is the enforcement point.
+    RequiredTools []string           `json:"requiredTools,omitempty"`
+    // EvalCases are the assertion bundles the skill is expected to
+    // pass. They reuse the EvalSuite Assertion type so the same runner
+    // can execute them.
+    EvalCases     []SkillEvalCase    `json:"evalCases,omitempty"`
+}
+```
+
+**How it's referenced.** `AgentSpec.spec.capabilities[].skillRef` is a
+`LocalObjectReference`. At dispatch time, the Dispatcher resolves
+`skillRef -> Skill.spec.prompt` and injects the prompt into the task
+context, alongside (not replacing) the agent's system prompt.
+`skillRef` is mutually exclusive with the inline `skillPrompt` field on
+the same capability — the webhook rejects setting both.
+
+**Eval integration.** `Skill.spec.evalCases[]` mirrors `EvalSuite`'s
+`EvalCase` type so the existing eval runner can execute them without a
+parallel code path. A task that runs under a skill is implicitly gated
+by the skill's eval cases unless the `TaskGraph.dispatchPolicy.evalGate`
+explicitly overrides it.
+
+**Sample manifest:** `config/samples/skill-sample.yaml`.
+
+---
+
 ### 16. Agent Gateway Integration (delegation, not a KARO CRD)
 
 **Purpose:** Route agent traffic — agent→LLM, agent→tool (MCP), and agent→agent (A2A) — through the [agentgateway.dev](https://github.com/agentgateway/agentgateway) data plane, so rate limits, budgets, auth, provider failover, and unified observability are enforced at request time rather than in each agent pod.
@@ -3368,24 +3512,47 @@ flowchart TD
 
 ### AgentLoop Reconciliation
 
+Cron triggers fire **in-process** inside the operator. The controller
+parses cron schedules with `robfig/cron/v3` and uses
+`ctrl.Result{RequeueAfter: ...}` to wake itself exactly at the next
+fire-time — no Kubernetes `CronJob` is created and no separate
+`karo-loop-trigger` image is built or shipped. This is a deliberate
+move from the pre-v0.4 design (which created a CronJob whose pod ran a
+`karo-loop-trigger` binary that didn't exist in the v0.4 image set):
+firing in-process keeps the operator self-contained, makes the next
+fire-time visible in `status.nextFireAt`, and removes a hop from the
+trigger path. See `internal/controller/agentloop_controller.go`
+(`evaluateCronTriggers`).
+
 ```mermaid
 flowchart TD
-    A[AgentLoop created] --> B[Validate cron expression]
-    B -->|invalid| C[Set status: Invalid]
-    B -->|valid| D[Create backing CronJob]
-    D --> E[Watch event triggers]
-    E --> F{Trigger fires}
+    A[AgentLoop created/updated] --> B[Validate cron expression\nrobfig/cron/v3 parser]
+    B -->|invalid| C[Set status: Invalid\nemit Warning event]
+    B -->|valid| D[Compute next fire-time\nrecord in status.nextFireAt]
+    D --> E[Requeue at next fire-time\nOR on TaskGraph-event trigger]
+    E --> F{Reconcile fires\nbecause requeue elapsed\nor event observed}
     F --> G{EvalGate enabled?}
     G -->|yes| H{Last eval passed?}
-    H -->|no| I[Set phase: GateBlocked\nSkip run]
+    H -->|no| I[Set phase: GateBlocked\nSkip run, requeue]
     H -->|yes| J[Check concurrency policy]
     G -->|no| J
     J -->|Forbid + running| K[Skip: Forbid]
     J -->|Replace + running| L[Terminate current\nstart new]
     J -->|Allow or idle| M[1. Notify Dispatcher\nto check TaskGraph\n2. Fetch prior context\nfrom MemoryStore]
     M --> N[Create/wake AgentInstance\nDeliver LoopTick to Mailbox\nwith prior context injected]
-    N --> O[Update status:\nlastRunAt + result]
+    N --> O[Update status:\nlastRunAt + result + nextFireAt]
+    O --> E
 ```
+
+**Implementation notes:**
+
+- The controller emits a `Warning` event and surfaces a
+  `CronInvalid` condition if any trigger's schedule fails to parse.
+- `TaskGraph` event triggers are handled by a separate `Watches()` on
+  TaskGraph status transitions — these do not depend on the cron
+  parser.
+- Webhook / HTTP triggers are accepted in the API but reconciled as
+  no-ops in v1alpha1 (warning condition surfaced).
 
 ---
 
@@ -4405,19 +4572,18 @@ karo/
 
 ## Reference Agent Harnesses
 
-KARO is harness-agnostic — any agent framework that supports MCP tool calling works as the agent process inside a pod. For v1alpha1, KARO ships **three reference harnesses** so users can choose the best fit:
+KARO is harness-agnostic — any agent framework that supports MCP tool calling works as the agent process inside a pod. For v1alpha1, KARO ships **six reference harnesses** in `harness/` (Goose, Claude Code, Claw Code, OpenCode, Codex, Gemini-CLI). They're all thin wrappers over `agent-runtime-mcp`: each one boots, registers the sidecar's 8 MCP tools, and runs in headless / autonomous mode. The sections below cover the first three in detail; the OpenCode / Codex / Gemini-CLI harnesses follow the same shape (container image, bootstrap script, MCP config file).
 
-| | **Goose** | **Claude Code** | **Claw Code** |
-|---|---|---|---|
-| **Best for** | Model-agnostic teams, multi-provider setups | Maximum agent capability, Anthropic-first teams | Lightweight Rust alternative for Anthropic models |
-| **Models** | Any (25+ providers) | Anthropic models (direct API, Bedrock, Vertex AI) | Anthropic models (direct API, OAuth) |
-| **License** | Apache 2.0 (AAIF/Linux Foundation) | Proprietary (Anthropic) | MIT |
-| **MCP** | Native extension system | Native MCP support with Tool Search | MCP stdio bootstrap (MVP) |
-| **Headless** | `goose run -t "task" --no-session` | `claude -p "task" --allowedTools ...` | `claw -p "task" --allowedTools ...` |
-| **Autonomous** | `GOOSE_MODE=auto` | Auto Mode (AI classifier for safe execution) | DangerFullAccess (default permission mode) |
-| **Config files** | AGENTS.md (native) | CLAUDE.md (native), AGENTS.md (supported) | CLAW.md (native), CLAUDE.md (compatible) |
-| **Language** | Rust | Node.js (TypeScript) | Rust (92.9%), Python (7.1%) |
-| **Container** | `karo-goose-harness` | `karo-claude-code-harness` | `karo-claw-code-harness` |
+| | **Goose** | **Claude Code** | **Claw Code** | **OpenCode** | **Codex** | **Gemini-CLI** |
+|---|---|---|---|---|---|---|
+| **Best for** | Model-agnostic teams, multi-provider setups | Maximum agent capability, Anthropic-first teams | Lightweight Rust alternative for Anthropic models | OSS Claude Code alternative, terminal-first | OpenAI-native coding agent | Google-native coding agent |
+| **Models** | Any (25+ providers) | Anthropic models (direct API, Bedrock, Vertex AI) | Anthropic models (direct API, OAuth) | Multi-provider via OpenCode config | OpenAI models (incl. Azure OpenAI) | Gemini models (direct API, Vertex AI) |
+| **License** | Apache 2.0 (AAIF/Linux Foundation) | Proprietary (Anthropic) | MIT | MIT (sst/opencode) | Apache 2.0 (OpenAI) | Apache 2.0 (Google) |
+| **MCP** | Native extension system | Native MCP support with Tool Search | MCP stdio bootstrap (MVP) | MCP via `.opencode/mcp.json` | MCP via stdio config | MCP via stdio config |
+| **Container** | `karo-goose-harness` | `karo-claude-code-harness` | `karo-claw-code-harness` | `karo-open-code-harness` | `karo-codex-harness` | `karo-gemini-cli-harness` |
+| **Source dir** | `harness/goose/` | `harness/claude-code/` | `harness/claw-code/` | `harness/open-code/` | `harness/codex/` | `harness/gemini-cli/` |
+
+All six images expose the same entrypoint contract: the `agent-runtime-mcp` sidecar is reachable on stdio via the harness's MCP config file, and the harness process exits non-zero only on hard error — task-level failures are reported via `karo_fail_task` so the Dispatcher can drive retry / escalation.
 
 ### Why Goose
 
@@ -4822,7 +4988,7 @@ done
 }
 ```
 
-### Choosing Between Goose, Claude Code, and Claw Code
+### Choosing Between the Six Harnesses
 
 Use **Goose** when:
 - You need model flexibility (switch between Anthropic, OpenAI, Ollama, etc.)
@@ -4845,7 +5011,22 @@ Use **Claw Code** when:
 - You want Claude Code CLI compatibility without the proprietary license
 - You need fast cold start for scale-to-zero `startPolicy: OnDemand` agents
 
-All three harnesses can be used simultaneously within the same KARO cluster — different AgentSpecs can reference different `runtime.image` values. A design team might use Claude Code for its superior reasoning, a test automation team uses Goose with a cost-optimized model, and a security-conscious team uses Claw Code for its auditable Rust binary.
+Use **OpenCode** when:
+- You want a fully open-source (MIT) Claude Code-style terminal agent without the proprietary license
+- Your team standardises on the [sst/opencode](https://github.com/sst/opencode) tooling on their laptops and you want pod-side parity
+- You need multi-provider routing in a single harness binary
+
+Use **Codex** when:
+- You're standardised on OpenAI models (direct API, Azure OpenAI)
+- You want OpenAI's own coding harness driving the agent pod
+- You need a clean OpenAI-first audit story for tasks invoking `codex exec`
+
+Use **Gemini-CLI** when:
+- You're running Gemini models (direct API or Vertex AI)
+- You want Google's reference CLI driving the agent pod
+- You need Workload Identity integration for Vertex AI without a token-based fallback
+
+All six harnesses can be used simultaneously within the same KARO cluster — different AgentSpecs can reference different `runtime.image` values. A design team might use Claude Code for its superior reasoning, a test automation team uses Goose with a cost-optimized model, a security-conscious team uses Claw Code for its auditable Rust binary, and a Gemini-on-GKE team uses Gemini-CLI to keep its agent traffic on Google's stack end-to-end.
 
 ### Other Compatible Harnesses
 
@@ -4853,10 +5034,9 @@ Users can also build custom harnesses for any MCP-compatible agent framework:
 
 | Harness | Notes |
 |---|---|
-| OpenCode | Lightweight, Go-based. Set `runtime.image` to custom image with `opencode` |
-| Codex (OpenAI) | OpenAI models only. `codex exec "task"` for headless execution |
 | Custom LangGraph | Full control. Use `mcp` Python SDK to connect to `agent-runtime-mcp` sidecar |
 | Custom Go agent | Can bypass sidecar entirely — use Kubernetes client directly via pod ServiceAccount |
+| Custom Python (LiteLLM / DSPy / etc.) | Wrap any framework that speaks MCP-over-stdio in a Dockerfile that bootstraps `agent-runtime-mcp` on stdio |
 
 To use any alternative harness, set `runtime.image` in the AgentSpec. The only requirement is that the agent process connects to the `agent-runtime-mcp` sidecar's MCP endpoint and calls the KARO tools to interact with the platform.
 
@@ -5168,7 +5348,9 @@ Pinning to a specific agent bypasses the Dispatcher's capability matching, load 
 
 ### `karo` CLI command surface (v1alpha1)
 
-The CLI is a thin wrapper over the Kubernetes API and the operator's existing surfaces — nothing it does is impossible with `kubectl`, but the ergonomics matter for adoption.
+The CLI is a thin wrapper over the Kubernetes API and the operator's existing surfaces — nothing it does is impossible with `kubectl`, but the ergonomics matter for adoption. The CLI is a single Go binary at `cmd/karo/main.go` and ships alongside the operator image. It uses the current kubeconfig context — the same binary works against a local kind cluster and any remote cluster without code paths that differ by environment.
+
+**Target command surface** (what the spec is aiming at):
 
 ```
 # Local lifecycle
@@ -5201,6 +5383,45 @@ karo logs <agent-instance>               # alias for kubectl logs +
 ```
 
 `karo events tail` requires the typed control-plane API (a future v1beta1 item — until then the CLI falls back to a `kubectl get events --watch` view).
+
+**Implemented surface as of v0.4.0-alpha** (see `cmd/karo/main.go`):
+
+| Command | Status | Notes |
+|---|---|---|
+| `karo list` | implemented | Lists KARO-managed namespaces and the objects inside them. |
+| `karo agents [<ns>]` | implemented | Lists `AgentSpec`s in a namespace (or all). |
+| `karo mailbox [<ns>] [<agent>]` | implemented | Shows `AgentMailbox` pending counts. Spec'd `mailbox tail` (streaming) is **not yet** implemented. |
+| `karo sling <ns>/<agent> "<title>"` | implemented (agent-pinned form) | Flags: `--description`, `--type {design\|impl\|eval\|review\|infra\|approval}`, `--priority {High\|Medium\|Low}`, `--wait`, `--timeout`. Creates a one-task `TaskGraph` labelled `karo.dev/source=karo-sling`. The spec'd team-only form (`karo sling <team> "..."`) and `--into <tg>` mutation form are **not yet** implemented in the Go binary. |
+| `karo task list [<ns>]` | implemented | |
+| `karo task watch <ns>/<name>` | implemented | |
+| `karo events tail [<ns>]` | implemented | Falls back to a typed `kubectl watch` view; SSE control-plane API is v1beta1. |
+| `karo logs <ns>/<agent>` | implemented | Tails the agent pod, including the `agent-runtime-mcp` sidecar. |
+| `karo describe <ns>/<agent>` | implemented | `AgentInstance` + bound Pod detail. |
+| `karo dev down` | implemented | Wraps `hack/local/down.sh`. |
+| `karo doctor [<ns>]` | implemented (unspec'd) | Smoke-checks the install: CRDs present, operator pod Running, the agent's `ServiceAccount` / `Role` / `RoleBinding` exist, the mailbox the Dispatcher will look for exists. Useful as the first thing to run after `make local-up`. |
+| `karo dev up` | **not yet implemented** | Currently delivered as `make local-up` (Makefile target wrapping `hack/local/up.sh`). The Makefile is the canonical local bring-up entry point for v0.4.0-alpha; `karo dev up` will fold to the same script once `team scaffold` and `binding generate` land. |
+| `karo team list \| status \| scaffold` | **not yet implemented** | Today, use `kubectl get agentteam -A` and `kubectl describe agentteam <name>`. |
+| `karo binding generate <team>` | **not yet implemented** | Today, hand-write the `TeamBinding` from `AgentTeam.spec.requires`. The `bindings/kind/` directory is a worked example. |
+| `karo task submit` | **not yet implemented** | Use `karo sling` (the canonical implementation, not the alias). |
+| `karo mailbox tail` | **not yet implemented** | Use `karo mailbox` (counts) + `karo events tail` (stream). |
+
+**Local bring-up: `make local-up` today, `karo dev up` once the
+team-scaffold commands land.**
+
+```bash
+make local-up        # kind cluster + KARO operator + CRDs + cert-manager
+make local-dev-team  # (optional) deploys charts/sample-team + bindings/kind
+make local-down      # tears everything down
+```
+
+`make local-up` is the canonical local entry point for v0.4.0-alpha. It
+shells out to `hack/local/up.sh`, which does exactly what the spec'd
+`karo dev up` is supposed to do: creates a kind cluster, installs
+cert-manager, installs KARO, and waits for the operator pod to be
+Ready. `make local-dev-team` is the separately-callable equivalent of
+`karo dev up`'s "deploy sample team with stub provider" step. Once
+`karo dev up` lands, it will invoke the same script — there is no
+architectural reason for them to diverge.
 
 ### Why a CRD-based binding instead of pure Helm values
 
@@ -5986,28 +6207,29 @@ func validateNoCycles(tasks []karov1alpha1.Task) error {
 
 ## Roadmap
 
-### v1alpha1 (Initial Release) — 15 CRDs
+### v1alpha1 (Initial Release) — 16 CRDs
 - ModelConfig (Anthropic, OpenAI, AWS Bedrock/IRSA, GKE Vertex/Workload Identity, Ollama, **stub** for local dev)
-- AgentSpec (with workspaceCredentials for git, supports `fromTeam:` logical refs), AgentInstance, AgentTeam (with `spec.requires`)
+- AgentSpec (with workspaceCredentials for git, supports `fromTeam:` logical refs and `AgentCapability.skillRef`), AgentInstance, AgentTeam (with `spec.requires`)
 - **TeamBinding** — per-environment overlay that satisfies an AgentTeam's `spec.requires` (§15). Enables shareable team charts that name no real credentials.
+- **Skill** — reusable capability bundle (prompt + advisory required tools + eval cases) attached to an `AgentCapability` via `skillRef`. Promoted from the v1beta1 roadmap; see §15a.
 - MemoryStore (mem0), ToolSet (MCP-only, supports `fromTeam:` for credentials), SandboxClass (pluggable runtimeClassName)
-- AgentLoop, TaskGraph (tasks + evalGate + mutation + spec/status split), Dispatcher, AgentMailbox
+- AgentLoop (in-process cron via `robfig/cron/v3` — no `loop-trigger` image), TaskGraph (tasks + evalGate + mutation + spec/status split), Dispatcher, AgentMailbox
 - AgentPolicy (with taskGraph mutation governance), EvalSuite (library + gate runner)
-- AgentChannel (Slack integration, approval gates, multi-team handoff)
+- AgentChannel (Slack / Telegram / Discord / Teams adapters, approval gates, multi-team handoff). The channel-gateway Deployment is opt-in via the `KARO_ENABLE_CHANNEL_GATEWAY=1` operator env var.
 - Agent Gateway integration (delegation) — `ModelConfig.gatewayRef` and `ToolSet.gatewayRef` render native `AgentgatewayBackend` + Gateway API `HTTPRoute` attached to a user-owned Gateway (see §16). No KARO gateway CRD.
 - `agent-runtime-mcp` sidecar — MCP server auto-injected into every AgentInstance pod (8 tools)
-- Reference agent harnesses: Goose (model-agnostic) and Claude Code (maximum capability, Vertex AI/Bedrock support)
+- Reference agent harnesses: **Goose**, **Claude Code**, **Claw Code**, **OpenCode**, **Codex**, and **Gemini-CLI** — all thin wrappers over `agent-runtime-mcp` (MCP-over-stdio, identical 8-tool contract).
 - Helm chart + Kustomize installation
-- Validating webhooks for all critical resources (including `RequireUnbound` rejection for AgentInstance when team requires are unsatisfied)
+- Validating webhooks for all critical resources (including `RequireUnbound` rejection for AgentInstance when team requires are unsatisfied, and `SlingNotPermitted` rejection for `karo sling --into` mutations gated by `AgentPolicy.taskMutation.externalSources`)
 - Prometheus metrics via controller-runtime
 - Sample manifests for all CRDs including provider-specific ModelConfig examples
-- **`karo` CLI** (`karo dev up/down`, `karo sling`, `karo team scaffold`, `karo binding generate`, `karo task watch`, `karo mailbox tail`, `karo events tail`) — local kind parity with one-command bring-up, identical commands against remote clusters. `karo sling <team> "<task>"` is the everyday manual-dispatch command (§11).
+- **`karo` CLI** (Go binary, `cmd/karo/main.go`) — implemented: `list`, `agents`, `mailbox`, `sling <ns>/<agent>`, `task list|watch`, `events tail`, `logs`, `describe`, `dev down`, `doctor`. Spec'd-but-not-yet-implemented: `dev up`, `team scaffold`, `binding generate`, `mailbox tail`. `karo dev up` is currently delivered as `make local-up` (Makefile target wrapping `hack/local/up.sh`). See §11 for the full target surface.
 - **Sample team chart + sample bindings** (`charts/sample-team`, `bindings/kind`, `bindings/eks`, `bindings/gke`) demonstrating the shareable / private split end-to-end
 
 ### v1beta1
 - `InteractionRecord` CRD — structured interaction history / episodic memory
-- `Skill` CRD — standalone reusable skill definitions with prompt, required tools, and eval cases. Shared across agents. Replaces inline `AgentCapability.skillPrompt` for cross-team reuse
 - `agentConfigFiles.source.gitRef` — fetch AGENTS.md / SOUL.md / TOOLS.md directly from a git repo at pod startup, instead of requiring a ConfigMap
+- OCI / Git content references for `Skill.spec.prompt` (today: inline string or ConfigMap; future: pull from registry / repo at dispatch time)
 - Additional MemoryStore backends: Redis, pgvector
 - LLM-route mode for Dispatcher
 - `SandboxWarmPool` — pre-warmed agent environments (agent-sandbox SIG integration)

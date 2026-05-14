@@ -33,17 +33,27 @@ Request-level gateway concerns (rate limits, budgets, provider failover, unified
 
 ## Architecture
 
+Tasks reach an agent through three entry points — a user `karo sling`
+command (manual dispatch), an `AgentLoop` (cron / event-driven), or an
+`AgentChannel` (human-in-the-loop from Slack / Telegram / Discord /
+Teams). All three land on a `TaskGraph`, which the `Dispatcher` then
+routes to the right agent by capability.
+
 ```
-                    ┌──────────────┐
-                    │  AgentChannel│ ◄── Slack / Telegram / Discord
-                    └──────┬───────┘
-                           │
-┌──────────┐    ┌──────────▼───────────┐    ┌──────────────┐
-│ AgentLoop├───►│     TaskGraph        │◄───┤  EvalSuite   │
-└──────────┘    │  (DAG of tasks)      │    └──────────────┘
-                └──────────┬───────────┘
-                           │
-                ┌──────────▼───────────┐
+  ┌────────────────────┐  ┌──────────┐  ┌──────────────┐
+  │  karo sling (CLI)  │  │AgentLoop │  │ AgentChannel │ ◄── Slack / Telegram /
+  │  user command      │  │ (cron /  │  └──────┬───────┘     Discord / Teams
+  │  → TaskGraph       │  │  events) │         │
+  └─────────┬──────────┘  └────┬─────┘         │
+            │                  │               │
+            └─────────┬────────┴───────┬───────┘
+                      ▼                ▼
+              ┌──────────────────────────┐    ┌──────────────┐
+              │        TaskGraph         │◄───┤  EvalSuite   │
+              │      (DAG of tasks)      │    └──────────────┘
+              └────────────┬─────────────┘
+                           ▼
+                ┌──────────────────────┐
                 │     Dispatcher       │
                 │ (capability routing) │
                 └──────────┬───────────┘
@@ -69,6 +79,56 @@ Request-level gateway concerns (rate limits, budgets, provider failover, unified
         │   ToolSet by the KARO operator   │      enforced by agentgateway itself)
         └──────────────────────────────────┘
 ```
+
+### Sling view — user → agent in one command
+
+`karo sling` is the manual dispatch path: it lets a human drop a task
+straight onto a team (or pin to a specific agent) without writing a
+`TaskGraph` YAML by hand. Under the hood it's `kubectl create taskgraph`
+with smart defaults plus an optional watch loop, so it works against
+local kind and any remote cluster identically.
+
+```
+  ┌──────────────────────────────────┐
+  │ user@laptop                      │
+  │                                  │
+  │   $ karo sling alpha "fix auth"  │
+  │   $ karo sling alpha/coder ...   │   ── pin to a specific agent
+  │   $ karo sling ... --wait        │   ── block until terminal
+  │   $ karo sling ... --into <tg>   │   ── append to an existing TaskGraph
+  │                                  │      (gated by AgentPolicy.taskMutation)
+  └────────────────┬─────────────────┘
+                   │ kubectl create taskgraph
+                   ▼
+       ┌───────────────────────────┐
+       │ TaskGraph (1 task, ready) │
+       └─────────────┬─────────────┘
+                     ▼
+              Dispatcher → AgentMailbox → AgentInstance (pod)
+                                            │
+                                            ▼
+                                  agent-runtime-mcp sidecar
+                                  (poll_mailbox → ack → complete_task)
+```
+
+Key properties of the sling view:
+
+- **Same binary, any cluster.** `karo sling` uses the current
+  kubeconfig context — no separate "local" vs "remote" code path.
+- **Pinning.** `karo sling <team>/<agent>` skips capability routing
+  and addresses an agent directly (useful for debugging or operator
+  overrides).
+- **Mutation gate.** `--into <existing-taskgraph>` appends a task to
+  a running graph, but only if `AgentPolicy.taskMutation.externalSources`
+  permits it; otherwise the webhook rejects with `SlingNotPermitted`.
+- **Inputs.** `-f file.yaml`, `-` (stdin), `--context-file`,
+  `--type`, `--priority`, and `--needs` let you attach structured
+  context or wire dependencies on prior tasks.
+- **Observability.** `--wait` plus `karo task watch` / `karo mailbox
+  tail` give you the same telemetry the operator sees.
+
+See spec §11 ("`karo` CLI command surface") for the full flag set and
+the `SlingNotPermitted` / `RequireUnbound` admission semantics.
 
 ## Key Features
 
