@@ -11,11 +11,14 @@
 //     DispatchPolicy disallows agent mutation; rejects duplicate task IDs;
 //     rejects a task that would introduce a cycle.
 //   - karo_report_status: records contextTokensUsed on the AgentInstance.
+//   - Conflict-retry regression: each of the 4 RMW tools (ackMessage,
+//     completeTask, failTask, addTask) is exercised against an
+//     interceptor.Funcs client that returns 409 Conflict on the first
+//     write. The retry.RetryOnConflict wrapper should refetch and the
+//     second write should succeed -- this is the P2-R01 regression
+//     guard.
 //
-// Not covered (deliberately, documented in review/pass2/02-regressions.md):
-//   - The lost-update race: the fake client doesn't return Conflict errors,
-//     so we can't reproduce P2-R01 against it. Once the sidecar gains a
-//     retry.RetryOnConflict wrapper, a follow-up envtest can exercise that.
+// Not covered (deliberately):
 //   - Memory backend (karo_query_memory / karo_store_memory) — needs a
 //     fake mem0 HTTP server; queued for Tier 3.
 //   - The MCP JSON-RPC envelope and error codes — covered in server.go,
@@ -29,15 +32,19 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	karov1alpha1 "github.com/joe2far/karo/api/v1alpha1"
 )
@@ -406,6 +413,100 @@ func TestAddTask_RejectsCycleIntroduction(t *testing.T) {
 	// it (in-degree of c starts at 1, never reaches 0).
 	if err == nil {
 		t.Fatal("expected cycle rejection for self-loop; got nil")
+	}
+}
+
+// --- conflict-retry regression (P2-R01) ----------------------------------
+//
+// These tests use interceptor.Funcs to make the first Status().Update or
+// Update() call return a Conflict error. The expectation is that the
+// sidecar retries with a fresh Get and the second write succeeds. Before
+// the retry-on-conflict fix, the agent would see "Operation cannot be
+// fulfilled" propagated all the way back to the harness on a single
+// race; now the agent sees a clean success.
+
+func failOnceWith409(_ *testing.T) interceptor.Funcs {
+	statusCalls := 0
+	updateCalls := 0
+	return interceptor.Funcs{
+		SubResourceUpdate: func(ctx context.Context, c client.Client, subResourceName string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+			statusCalls++
+			if statusCalls == 1 {
+				return apierrors.NewConflict(
+					schema.GroupResource{Group: "karo.dev", Resource: "agentmailboxes"},
+					obj.GetName(),
+					errors.New("simulated stale ResourceVersion"),
+				)
+			}
+			return c.Status().Update(ctx, obj, opts...)
+		},
+		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			updateCalls++
+			if updateCalls == 1 {
+				return apierrors.NewConflict(
+					schema.GroupResource{Group: "karo.dev", Resource: "taskgraphs"},
+					obj.GetName(),
+					errors.New("simulated stale ResourceVersion"),
+				)
+			}
+			return c.Update(ctx, obj, opts...)
+		},
+	}
+}
+
+func newHandlerWithInterceptor(t *testing.T, fns interceptor.Funcs, initial ...client.Object) *ToolHandler {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	if err := karov1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("add scheme: %v", err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatalf("add core scheme: %v", err)
+	}
+	c := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithStatusSubresource(&karov1alpha1.AgentMailbox{}, &karov1alpha1.TaskGraph{}, &karov1alpha1.AgentInstance{}, &karov1alpha1.MemoryStore{}).
+		WithObjects(initial...).
+		WithInterceptorFuncs(fns).
+		Build()
+	return NewToolHandler(c, tNS, tAgent, tSpec, tMailbox)
+}
+
+func TestAckMessage_RetriesOnConflict(t *testing.T) {
+	mb := newMailbox(msg("m1", karov1alpha1.MessageTypeTaskAssigned))
+	h := newHandlerWithInterceptor(t, failOnceWith409(t), mb)
+	if _, err := h.ackMessage(context.Background(), json.RawMessage(`{"messageId":"m1"}`)); err != nil {
+		t.Errorf("ack with 1x409 should retry and succeed; got %v", err)
+	}
+}
+
+func TestCompleteTask_RetriesOnConflict(t *testing.T) {
+	tg := newTaskGraph("g1", []karov1alpha1.Task{
+		{ID: "t1", Title: "x", Type: karov1alpha1.TaskTypeImpl, Priority: karov1alpha1.TaskPriorityMedium, AddedBy: "user"},
+	}, false)
+	h := newHandlerWithInterceptor(t, failOnceWith409(t), tg)
+	if _, err := h.completeTask(context.Background(), json.RawMessage(`{"taskGraphName":"g1","taskId":"t1","resultArtifactRef":"x"}`)); err != nil {
+		t.Errorf("complete with 1x409 should retry and succeed; got %v", err)
+	}
+}
+
+func TestFailTask_RetriesOnConflict(t *testing.T) {
+	tg := newTaskGraph("g1", []karov1alpha1.Task{
+		{ID: "t1", Title: "x", Type: karov1alpha1.TaskTypeImpl, Priority: karov1alpha1.TaskPriorityMedium, AddedBy: "user"},
+	}, false)
+	h := newHandlerWithInterceptor(t, failOnceWith409(t), tg)
+	if _, err := h.failTask(context.Background(), json.RawMessage(`{"taskGraphName":"g1","taskId":"t1","reason":"x"}`)); err != nil {
+		t.Errorf("fail with 1x409 should retry and succeed; got %v", err)
+	}
+}
+
+func TestAddTask_RetriesOnConflict(t *testing.T) {
+	tg := newTaskGraph("g1", []karov1alpha1.Task{
+		{ID: "seed", Title: "x", Type: karov1alpha1.TaskTypeImpl, Priority: karov1alpha1.TaskPriorityMedium, AddedBy: "user"},
+	}, true)
+	h := newHandlerWithInterceptor(t, failOnceWith409(t), tg)
+	if _, err := h.addTask(context.Background(), json.RawMessage(`{"taskGraphName":"g1","task":{"id":"new","title":"new","type":"impl","priority":"Medium"}}`)); err != nil {
+		t.Errorf("addTask with 1x409 should retry and succeed; got %v", err)
 	}
 }
 
