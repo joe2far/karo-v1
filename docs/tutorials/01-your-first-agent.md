@@ -4,6 +4,22 @@ Goal: stand up a single agent that picks up tasks you send with
 `karo sling`. By the end you'll have seen every CRD that's on the critical
 path of "run one task on one agent".
 
+> **What's wired as of v0.4.0-alpha** (see `review/05-verdict.md` and
+> `review/06-fixes-summary.md` for the full status):
+>
+> * The agent pod's ServiceAccount + Role + RoleBinding are auto-created
+>   by the AgentInstance reconciler (C1) -- you don't need to add any
+>   RBAC manifests for the agent to call MCP tools.
+> * Sidecar / channel-gateway / loop-trigger image refs are now
+>   overridable via Helm `values.images.*` (C2); the local-dev values
+>   pin them to the `:local` tag `hack/local/up.sh` builds.
+> * `ModelConfig.spec.apiKeySecret` is now actually injected into the
+>   agent pod as `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` env (C3). The
+>   tutorial step that says "create the Secret and the agent uses it"
+>   now actually works.
+> * For offline experiments without real credentials, use `provider:
+>   stub` (C4) -- see `config/samples/modelconfig-stub.yaml`.
+
 ## What you'll build
 
 ```

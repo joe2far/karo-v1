@@ -13,6 +13,15 @@ other work.
 > [full specification](../karo-spec-v0.4.0-alpha.md) is the reference
 > document; these tutorials are the on-ramp.
 
+> **What ships in v0.4.0-alpha:** the review pass in `review/` enumerates
+> the current implementation status. The headlines: agent pod RBAC is
+> auto-created, model API keys are injected into pods, the stub model
+> provider works offline, the Skill CRD is present, the TeamBinding
+> CRD + AgentTeam.requires are present, the dashboards' metrics are
+> emitted. The Slack / Discord channel gateway pod is still
+> kubectl-based (annotation contract) -- a real reverse-tunnel gateway
+> is on the v1beta1 roadmap.
+
 ## Prerequisites
 
 You need a Mac or Linux machine with:

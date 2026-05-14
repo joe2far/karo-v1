@@ -9,6 +9,15 @@ same chart YAML works unchanged across all three.
 This is the pattern that makes it safe to commit team configs to a public
 repo and keep credentials private.
 
+> **Status (v0.4.0-alpha):** the `TeamBinding` CRD and the AgentTeam
+> `spec.requires` field both ship in v0.4.0-alpha (`review/05-verdict.md`
+> C7). The AgentTeam controller computes `status.bindingRef` and
+> `status.unsatisfiedRequires` from the matching TeamBinding in the same
+> namespace; teams with any non-optional unbound requires move to
+> `phase: Unbound`. The CLI `karo binding generate <team>` referenced
+> below is still scaffolding work; you can hand-write the binding from
+> the AgentTeam's `spec.requires` for now.
+
 ---
 
 ## The core idea: team chart + binding
