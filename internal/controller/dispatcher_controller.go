@@ -295,27 +295,48 @@ func (r *DispatcherReconciler) deliverTask(ctx context.Context, mailbox *karov1a
 	if maxPending == 0 {
 		maxPending = 100
 	}
+
+	// Dedup on retry: messageID is deterministic from (taskGraph, taskID,
+	// generation, retryCount). If this exact assignment is already in the
+	// mailbox we no-op rather than enqueue a duplicate. A previous
+	// implementation generated a fresh time-based ID per call, so a partial
+	// failure (mailbox update succeeded, downstream TaskGraph status update
+	// failed) caused the same task to be delivered twice on retry.
+	msgID := taskAssignmentMessageID(tg, task.ID)
+	for _, existing := range mailbox.Status.PendingMessages {
+		if existing.MessageID == msgID {
+			return nil
+		}
+	}
+
 	if mailbox.Status.PendingCount >= maxPending {
 		return fmt.Errorf("mailbox %s is full (%d/%d)", mailbox.Name, mailbox.Status.PendingCount, maxPending)
 	}
 
-	// Read prior failure notes from TaskGraph status if available.
+	// Read prior failure notes and (H11) the previous task's result artifact
+	// from TaskGraph status so a reviewer/evaluator agent sees what to
+	// review without having to re-read the TaskGraph.
 	var priorFailureNotes string
+	var priorResultArtifactRef string
 	if ts, ok := tg.Status.TaskStatuses[task.ID]; ok {
 		priorFailureNotes = ts.FailureNotes
 	}
+	if ref := upstreamResultArtifact(tg, task); ref != "" {
+		priorResultArtifactRef = ref
+	}
 
 	payload := karov1alpha1.TaskAssignedPayload{
-		TaskGraphRef:       corev1.LocalObjectReference{Name: tg.Name},
-		TaskID:             task.ID,
-		TaskTitle:          task.Title,
-		TaskType:           task.Type,
-		TaskDescription:    task.Description,
-		AcceptanceCriteria: task.AcceptanceCriteria,
-		EvalGateEnabled:    task.EvalGate != nil,
-		Priority:           task.Priority,
-		PriorFailureNotes:  priorFailureNotes,
-		SkillPrompt:        skillPrompt,
+		TaskGraphRef:           corev1.LocalObjectReference{Name: tg.Name},
+		TaskID:                 task.ID,
+		TaskTitle:              task.Title,
+		TaskType:               task.Type,
+		TaskDescription:        task.Description,
+		AcceptanceCriteria:     task.AcceptanceCriteria,
+		EvalGateEnabled:        task.EvalGate != nil,
+		Priority:               task.Priority,
+		PriorFailureNotes:      priorFailureNotes,
+		PriorResultArtifactRef: priorResultArtifactRef,
+		SkillPrompt:            skillPrompt,
 	}
 
 	payloadBytes, err := json.Marshal(payload)
@@ -326,7 +347,7 @@ func (r *DispatcherReconciler) deliverTask(ctx context.Context, mailbox *karov1a
 	rawPayload := &runtime.RawExtension{Raw: payloadBytes}
 	msg := karov1alpha1.MailboxMessage{
 		MessageType: karov1alpha1.MessageTypeTaskAssigned,
-		MessageID:   generateMessageID(task.ID),
+		MessageID:   msgID,
 		Timestamp:   metav1.Now(),
 		Payload:     rawPayload,
 	}
@@ -342,9 +363,35 @@ func (r *DispatcherReconciler) deliverTask(ctx context.Context, mailbox *karov1a
 	return nil
 }
 
-// generateMessageID creates a unique message ID for a task.
-func generateMessageID(taskID string) string {
-	return fmt.Sprintf("msg-%s-%d", taskID, time.Now().UnixNano())
+// taskAssignmentMessageID is the deterministic dedup key for a task
+// assignment. Including the TaskGraph generation lets a true respec
+// (spec mutation) produce a new key while a transient reconcile retry
+// reuses the existing one. Including the task's retryCount lets the
+// retry policy re-enqueue the same task after a Failed -> Open transition.
+func taskAssignmentMessageID(tg *karov1alpha1.TaskGraph, taskID string) string {
+	retry := int32(0)
+	if ts, ok := tg.Status.TaskStatuses[taskID]; ok {
+		retry = ts.RetryCount
+	}
+	return fmt.Sprintf("msg-%s-%s-g%d-r%d", tg.Name, taskID, tg.Generation, retry)
+}
+
+// upstreamResultArtifact returns the resultArtifactRef of a Closed direct
+// dependency of `task`, if any. For multi-dep tasks this picks the first
+// Closed dep that has a non-empty artifact; the reviewer/evaluator
+// downstream gets one concrete artifact to look at without having to walk
+// the dependency graph. Empty if no Closed dep has an artifact set.
+func upstreamResultArtifact(tg *karov1alpha1.TaskGraph, task karov1alpha1.Task) string {
+	for _, depID := range task.Deps {
+		ts, ok := tg.Status.TaskStatuses[depID]
+		if !ok || ts.Phase != karov1alpha1.TaskPhaseClosed {
+			continue
+		}
+		if ts.ResultArtifactRef != "" {
+			return ts.ResultArtifactRef
+		}
+	}
+	return ""
 }
 
 // findDispatcherForTaskGraph maps a TaskGraph event to the Dispatchers that

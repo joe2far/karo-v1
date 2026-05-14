@@ -65,8 +65,14 @@ type TaskAssignedPayload struct {
 	EvalGateEnabled    bool                        `json:"evalGateEnabled"`
 	Priority           TaskPriority                `json:"priority"`
 	PriorFailureNotes  string                      `json:"priorFailureNotes,omitempty"`
-	SkillPrompt        string                      `json:"skillPrompt,omitempty"`
-	ContextRefs        []ContextRef                `json:"contextRefs,omitempty"`
+	// PriorResultArtifactRef is the resultArtifactRef of a Closed direct
+	// dependency of this task (populated by the Dispatcher). For multi-dep
+	// tasks the first Closed dep with an artifact wins. Lets a reviewer/
+	// evaluator/etc. agent immediately access the upstream task's output
+	// (e.g. a PR URL) without re-reading the TaskGraph status.
+	PriorResultArtifactRef string       `json:"priorResultArtifactRef,omitempty"`
+	SkillPrompt            string       `json:"skillPrompt,omitempty"`
+	ContextRefs            []ContextRef `json:"contextRefs,omitempty"`
 }
 
 type ContextRef struct {
