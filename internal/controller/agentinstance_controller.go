@@ -14,7 +14,9 @@ import (
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	karov1alpha1 "github.com/joe2far/karo/api/v1alpha1"
 	gitinjector "github.com/joe2far/karo/internal/git"
@@ -610,5 +612,43 @@ func (r *AgentInstanceReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&karov1alpha1.AgentInstance{}).
 		Owns(&corev1.Pod{}).
+		// Watch AgentMailbox status changes so an OnDemand hibernated agent
+		// wakes promptly when its mailbox receives a message instead of
+		// depending on AgentMailbox -> AgentInstance status patching plus
+		// the default 10h watch resync. Maps a mailbox change to all
+		// AgentInstances bound to its AgentSpec in the same namespace.
+		Watches(
+			&karov1alpha1.AgentMailbox{},
+			handler.EnqueueRequestsFromMapFunc(r.mailboxToAgentInstances),
+		).
 		Complete(r)
+}
+
+// mailboxToAgentInstances returns the AgentInstances whose AgentSpec matches
+// a given AgentMailbox. Used by the AgentMailbox watch so a status-only
+// patch on the mailbox (e.g. pendingCount going from 0 to N) directly
+// enqueues the agents that should consider waking.
+func (r *AgentInstanceReconciler) mailboxToAgentInstances(ctx context.Context, obj client.Object) []reconcile.Request {
+	mailbox, ok := obj.(*karov1alpha1.AgentMailbox)
+	if !ok || mailbox.Spec.AgentSpecRef.Name == "" {
+		return nil
+	}
+	var instList karov1alpha1.AgentInstanceList
+	if err := r.List(ctx, &instList, client.InNamespace(mailbox.Namespace)); err != nil {
+		return nil
+	}
+	var out []reconcile.Request
+	for i := range instList.Items {
+		inst := &instList.Items[i]
+		if inst.Spec.AgentSpecRef.Name != mailbox.Spec.AgentSpecRef.Name {
+			continue
+		}
+		out = append(out, reconcile.Request{
+			NamespacedName: types.NamespacedName{
+				Name:      inst.Name,
+				Namespace: inst.Namespace,
+			},
+		})
+	}
+	return out
 }
