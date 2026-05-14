@@ -247,6 +247,14 @@ func (r *AgentChannelReconciler) checkSecretExists(ctx context.Context, namespac
 	return nil
 }
 
+// Approval verdict strings, matching the +kubebuilder:validation:Enum on
+// TaskRuntimeState.ApprovalVerdict. Centralized so the annotation parser,
+// timeout path, and resolution path all read from the same source.
+const (
+	approvalVerdictApprove = "approve"
+	approvalVerdictReject  = "reject"
+)
+
 func (r *AgentChannelReconciler) handleApprovalTasks(ctx context.Context, ch *karov1alpha1.AgentChannel) {
 	logger := log.FromContext(ctx)
 
@@ -327,14 +335,14 @@ func (r *AgentChannelReconciler) handleApprovalTasks(ctx context.Context, ch *ka
 				// Resolution path: verdict present -> close or fail.
 				if ts.ApprovalVerdict != "" {
 					switch ts.ApprovalVerdict {
-					case "approve":
+					case approvalVerdictApprove:
 						ts.Phase = karov1alpha1.TaskPhaseClosed
 						now := metav1.Now()
 						ts.CompletedAt = &now
 						r.Recorder.Eventf(ch, "Normal", "ApprovalGranted",
 							"Approval task %s/%s granted by %s",
 							tg.Name, task.ID, ts.ApprovalDecidedBy)
-					case "reject":
+					case approvalVerdictReject:
 						ts.Phase = karov1alpha1.TaskPhaseFailed
 						now := metav1.Now()
 						ts.CompletedAt = &now
@@ -353,7 +361,7 @@ func (r *AgentChannelReconciler) handleApprovalTasks(ctx context.Context, ch *ka
 					time.Since(ts.AssignedAt.Time) > timeout {
 					switch onTimeout {
 					case "auto-approve":
-						ts.ApprovalVerdict = "approve"
+						ts.ApprovalVerdict = approvalVerdictApprove
 						ts.ApprovalDecidedBy = "timeout"
 						ts.ApprovalNotes = "auto-approved on timeout"
 						now := metav1.Now()
@@ -399,10 +407,10 @@ func parseApprovalAnnotation(s string) (verdict, notes string) {
 		notes = strings.TrimSpace(s[i+1:])
 	}
 	switch strings.ToLower(verbBase) {
-	case "approve", "approved":
-		return "approve", notes
-	case "reject", "rejected", "deny":
-		return "reject", notes
+	case approvalVerdictApprove, "approved":
+		return approvalVerdictApprove, notes
+	case approvalVerdictReject, "rejected", "deny":
+		return approvalVerdictReject, notes
 	}
 	return "", ""
 }

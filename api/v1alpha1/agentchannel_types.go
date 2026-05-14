@@ -70,8 +70,8 @@ type SlackConfig struct {
 	// Slack bot (including this bot's own messages). Defaults to true; set
 	// to false explicitly to allow bot-to-bot conversations.
 	// +kubebuilder:default=true
-	IgnoreBots *bool `json:"ignoreBots,omitempty"`
-	ThreadReplies bool `json:"threadReplies,omitempty"`
+	IgnoreBots    *bool `json:"ignoreBots,omitempty"`
+	ThreadReplies bool  `json:"threadReplies,omitempty"`
 }
 
 type TelegramConfig struct {

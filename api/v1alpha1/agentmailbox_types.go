@@ -35,11 +35,11 @@ type DeliveryConfig struct {
 const (
 	// DeliveryTypePull is the legacy spelling (Go enum); equivalent to
 	// DeliveryTypePolling. Either form is accepted.
-	DeliveryTypePull       = "pull"
-	DeliveryTypePush       = "push"
-	DeliveryTypePolling    = "polling"
-	DeliveryTypeWebhook    = "webhook"
-	DeliveryTypeEnvInject  = "env-inject"
+	DeliveryTypePull      = "pull"
+	DeliveryTypePush      = "push"
+	DeliveryTypePolling   = "polling"
+	DeliveryTypeWebhook   = "webhook"
+	DeliveryTypeEnvInject = "env-inject"
 )
 
 // IsPollingDelivery reports whether the configured delivery type means the

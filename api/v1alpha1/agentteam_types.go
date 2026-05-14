@@ -37,10 +37,10 @@ type TeamSharedResources struct {
 type AgentTeamStatus struct {
 	// Phase is Ready | Degraded | Partial | Unbound. Unbound is set when
 	// spec.requires has non-optional entries no TeamBinding satisfies.
-	Phase           string             `json:"phase,omitempty"`
-	ReadyAgents     int32              `json:"readyAgents,omitempty"`
-	TotalAgents     int32              `json:"totalAgents,omitempty"`
-	ActiveInstances int32              `json:"activeInstances,omitempty"`
+	Phase           string `json:"phase,omitempty"`
+	ReadyAgents     int32  `json:"readyAgents,omitempty"`
+	TotalAgents     int32  `json:"totalAgents,omitempty"`
+	ActiveInstances int32  `json:"activeInstances,omitempty"`
 	// BindingRef points at the TeamBinding the controller resolved for
 	// this team (the first one in the namespace whose spec.teamRef
 	// matches). Empty when no binding is present.

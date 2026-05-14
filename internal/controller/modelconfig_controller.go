@@ -95,28 +95,28 @@ func (r *ModelConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	credentialMessage := ""
 
 	switch modelConfig.Spec.Provider {
-	case "anthropic", "openai":
+	case providerAnthropic, providerOpenAI:
 		if modelConfig.Spec.APIKeySecret != nil {
 			credentialsValid = true
 			credentialMessage = fmt.Sprintf("API key secret reference is set for provider %s", modelConfig.Spec.Provider)
 		} else {
 			credentialMessage = fmt.Sprintf("API key secret is required for provider %s", modelConfig.Spec.Provider)
 		}
-	case "bedrock", "aws-bedrock":
+	case providerBedrock, providerAWSBedrock:
 		if modelConfig.Spec.Bedrock != nil {
 			credentialsValid = true
 			credentialMessage = "Bedrock configuration is present"
 		} else {
 			credentialMessage = "Bedrock configuration is required for provider bedrock"
 		}
-	case "vertex", "google-vertex":
+	case providerVertex, providerGoogleVertex:
 		if modelConfig.Spec.Vertex != nil {
 			credentialsValid = true
 			credentialMessage = "Vertex configuration is present"
 		} else {
 			credentialMessage = "Vertex configuration is required for provider vertex"
 		}
-	case "stub":
+	case providerStub:
 		// Stub provider is local-dev only and intentionally requires no
 		// credentials. Gate it off by namespace annotation so a
 		// misconfigured prod cluster can't accidentally accept canned
@@ -132,7 +132,7 @@ func (r *ModelConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			credentialsValid = true
 			credentialMessage = "Stub provider is enabled (local-development mode)"
 		}
-	case "ollama":
+	case providerOllama:
 		credentialsValid = true
 		credentialMessage = "Ollama provider relies on spec.endpoint; no API key required"
 	default:

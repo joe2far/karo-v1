@@ -53,11 +53,11 @@ func callMem0Query(ctx context.Context, c client.Client, ns string, ms *karov1al
 		return nil, fmt.Errorf("mem0: load api key: %w", err)
 	}
 	body, err := json.Marshal(map[string]interface{}{
-		"query":         query,
-		"user_id":       userID,
-		"limit":         limit,
-		"organization":  cfg.OrganizationID,
-		"project_id":    cfg.ProjectID,
+		"query":        query,
+		"user_id":      userID,
+		"limit":        limit,
+		"organization": cfg.OrganizationID,
+		"project_id":   cfg.ProjectID,
 	})
 	if err != nil {
 		return nil, err
@@ -72,7 +72,7 @@ func callMem0Query(ctx context.Context, c client.Client, ns string, ms *karov1al
 	if err != nil {
 		return nil, fmt.Errorf("mem0 search: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 400 {
 		b, _ := io.ReadAll(resp.Body)
 		return nil, fmt.Errorf("mem0 search: HTTP %d: %s", resp.StatusCode, truncate(string(b), 200))
@@ -129,7 +129,7 @@ func callMem0Store(ctx context.Context, c client.Client, ns string, ms *karov1al
 	if err != nil {
 		return "", fmt.Errorf("mem0 store: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 400 {
 		b, _ := io.ReadAll(resp.Body)
 		return "", fmt.Errorf("mem0 store: HTTP %d: %s", resp.StatusCode, truncate(string(b), 200))

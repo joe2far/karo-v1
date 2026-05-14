@@ -33,10 +33,10 @@ import (
 )
 
 const (
-	envChannelGatewayImage    = "KARO_CHANNEL_GATEWAY_IMAGE"
-	defaultChannelGatewayImg  = "ghcr.io/joe2far/karo-channel-gateway:0.4.0-alpha"
-	gatewayPort               = 8443
-	gatewayMetricsPort        = 9090
+	envChannelGatewayImage   = "KARO_CHANNEL_GATEWAY_IMAGE"
+	defaultChannelGatewayImg = "ghcr.io/joe2far/karo-channel-gateway:0.4.0-alpha"
+	gatewayPort              = 8443
+	gatewayMetricsPort       = 9090
 )
 
 // gatewayImage returns the image to use for per-AgentChannel gateway

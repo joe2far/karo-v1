@@ -29,6 +29,15 @@ import (
 // +kubebuilder:rbac:groups=batch,resources=cronjobs,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 
+// Trigger type + source kind strings used by the AgentLoop reconciler.
+// Centralized so the validator, event handler, and watch mapper all agree.
+const (
+	loopTriggerCron      = "cron"
+	loopTriggerEvent     = "event"
+	loopTriggerWebhook   = "webhook"
+	eventSourceTaskGraph = "TaskGraph"
+)
+
 // AgentLoopReconciler reconciles an AgentLoop object.
 type AgentLoopReconciler struct {
 	client.Client
@@ -50,16 +59,16 @@ func (r *AgentLoopReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	var unimplementedTriggers []string
 	for i, trigger := range loop.Spec.Triggers {
 		switch trigger.Type {
-		case "cron":
+		case loopTriggerCron:
 			if trigger.Schedule == "" {
 				scheduleValid = false
 				validationMsg = fmt.Sprintf("trigger[%d]: cron trigger requires a non-empty schedule", i)
 			}
-		case "event":
+		case loopTriggerEvent:
 			if trigger.Source == nil {
 				scheduleValid = false
 				validationMsg = fmt.Sprintf("trigger[%d]: event trigger requires a source", i)
-			} else if trigger.Source.Kind != "TaskGraph" {
+			} else if trigger.Source.Kind != eventSourceTaskGraph {
 				// We currently only watch TaskGraph events. Other source
 				// kinds validate cleanly but stay no-ops; surface them so
 				// users do not silently lose triggers.
@@ -67,7 +76,7 @@ func (r *AgentLoopReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 					fmt.Sprintf("trigger[%d]=event(%s/%s/%s) (only TaskGraph events fire today)", i,
 						trigger.Source.Kind, trigger.Source.Name, trigger.Source.Event))
 			}
-		case "webhook":
+		case loopTriggerWebhook:
 			unimplementedTriggers = append(unimplementedTriggers,
 				fmt.Sprintf("trigger[%d]=webhook (v1beta1 -- HTTP ingress not wired in v0.4.0-alpha)", i))
 		default:
@@ -137,7 +146,7 @@ func (r *AgentLoopReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 
 	// Create/update CronJobs for cron triggers.
 	for _, trigger := range loop.Spec.Triggers {
-		if trigger.Type != "cron" {
+		if trigger.Type != loopTriggerCron {
 			continue
 		}
 		if err := r.ensureCronJob(ctx, &loop, trigger.Schedule); err != nil {
@@ -278,10 +287,10 @@ func (r *AgentLoopReconciler) ensureCronJob(ctx context.Context, loop *karov1alp
 // triggers.
 func (r *AgentLoopReconciler) fireEventTriggersForTaskGraph(ctx context.Context, loop *karov1alpha1.AgentLoop, tg *karov1alpha1.TaskGraph) {
 	for _, t := range loop.Spec.Triggers {
-		if t.Type != "event" || t.Source == nil {
+		if t.Type != loopTriggerEvent || t.Source == nil {
 			continue
 		}
-		if t.Source.Kind != "TaskGraph" {
+		if t.Source.Kind != eventSourceTaskGraph {
 			r.Recorder.Eventf(loop, "Warning", "UnsupportedEventSource",
 				"event source kind %q is not yet supported; only TaskGraph events fire today", t.Source.Kind)
 			continue
@@ -336,7 +345,7 @@ func (r *AgentLoopReconciler) taskgraphToAgentLoops(ctx context.Context, obj cli
 	for i := range loops.Items {
 		loop := &loops.Items[i]
 		for _, t := range loop.Spec.Triggers {
-			if t.Type == "event" && t.Source != nil && t.Source.Kind == "TaskGraph" {
+			if t.Type == loopTriggerEvent && t.Source != nil && t.Source.Kind == eventSourceTaskGraph {
 				// Fire the event trigger synchronously while we have the
 				// object; the request enqueued below will then write the
 				// status. This double-write is intentional: the synchronous

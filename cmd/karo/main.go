@@ -319,7 +319,7 @@ func cmdSling(args []string) error {
 			Labels:    labels,
 		},
 		Spec: karov1alpha1.TaskGraphSpec{
-			Description: "Ad-hoc task from `karo sling`.",
+			Description:   "Ad-hoc task from `karo sling`.",
 			OwnerAgentRef: corev1.LocalObjectReference{Name: agent},
 			DispatcherRef: corev1.LocalObjectReference{Name: dispatchers.Items[0].Name},
 			Tasks: []karov1alpha1.Task{{
@@ -427,8 +427,9 @@ func cmdEvents(args []string) error {
 	}
 	// Defer to kubectl for the streaming UX -- reimplementing watch +
 	// pretty-printing from scratch is more code than it is worth here.
-	kctl := exec.Command("kubectl", "get", "events", "--watch",
-		"-o", "custom-columns=TIME:.lastTimestamp,KIND:.involvedObject.kind,NAME:.involvedObject.name,REASON:.reason,MESSAGE:.message")
+	cols := "custom-columns=TIME:.lastTimestamp,KIND:.involvedObject.kind," +
+		"NAME:.involvedObject.name,REASON:.reason,MESSAGE:.message"
+	kctl := exec.Command("kubectl", "get", "events", "--watch", "-o", cols)
 	if ns != "" {
 		kctl.Args = append(kctl.Args, "-n", ns)
 	} else {

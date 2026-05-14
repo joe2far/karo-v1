@@ -26,16 +26,15 @@ import (
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 
 // taskTransition stamps a phase onto the task state and emits the
-// per-transition metric. Returns whether the transition was a real one
-// (skipped when from == to).
-func taskTransition(ts *karov1alpha1.TaskRuntimeState, ns string, to karov1alpha1.TaskPhase) bool {
+// per-transition metric. No-op when from == to (the counter is not
+// incremented; the call sites do not branch on the result).
+func taskTransition(ts *karov1alpha1.TaskRuntimeState, ns string, to karov1alpha1.TaskPhase) {
 	if ts.Phase == to {
-		return false
+		return
 	}
 	from := ts.Phase
 	ts.Phase = to
 	metrics.TaskTransitionsTotal.WithLabelValues(ns, string(from), string(to)).Inc()
-	return true
 }
 
 // evalGateMaxRunAttempts bounds how many times the eval gate runner may fail
@@ -246,7 +245,7 @@ func (r *TaskGraphReconciler) handleTimeouts(tg *karov1alpha1.TaskGraph) {
 			continue
 		}
 
-		deadline := ts.StartedAt.Time.Add(time.Duration(timeoutMinutes) * time.Minute)
+		deadline := ts.StartedAt.Add(time.Duration(timeoutMinutes) * time.Minute)
 		if now.After(deadline) {
 			// Check retry policy before failing.
 			maxRetries := tg.Spec.DispatchPolicy.RetryPolicy.MaxRetries

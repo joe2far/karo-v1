@@ -41,8 +41,8 @@ type CredentialBinding struct {
 
 type ChannelBinding struct {
 	// +kubebuilder:validation:MinLength=1
-	Name             string                      `json:"name"`
-	AgentChannelRef  corev1.LocalObjectReference `json:"agentChannelRef"`
+	Name            string                      `json:"name"`
+	AgentChannelRef corev1.LocalObjectReference `json:"agentChannelRef"`
 }
 
 type SandboxBinding struct {

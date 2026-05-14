@@ -8,12 +8,26 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
+// Provider names (canonical + aliases) shared by the credential helpers and
+// the ModelConfig reconciler so the same strings don't drift in two places.
+const (
+	providerAnthropic    = "anthropic"
+	providerOpenAI       = "openai"
+	providerBedrock      = "bedrock"
+	providerAWSBedrock   = "aws-bedrock" // alias for providerBedrock
+	providerVertex       = "vertex"
+	providerGoogleVertex = "google-vertex" // alias for providerVertex
+	providerVertexAI     = "vertex-ai"     // alias for providerVertex
+	providerOllama       = "ollama"
+	providerStub         = "stub"
+)
+
 // ServiceAccount annotations the operator stamps onto the per-AgentSpec SA
 // to enable Workload Identity (GKE Vertex) and IRSA (EKS Bedrock). The
 // agent's pod gets a token mounted; the cloud SDKs read these annotations
 // off the SA at runtime and exchange for cloud creds.
 const (
-	saAnnotationIRSA            = "eks.amazonaws.com/role-arn"
+	saAnnotationIRSA             = "eks.amazonaws.com/role-arn"
 	saAnnotationWorkloadIdentity = "iam.gke.io/gcp-service-account"
 )
 
@@ -27,11 +41,11 @@ func modelProviderSAAnnotations(mc *karov1alpha1.ModelConfig) map[string]string 
 		return out
 	}
 	switch normalizeProvider(mc.Spec.Provider) {
-	case "bedrock":
+	case providerBedrock:
 		if mc.Spec.Bedrock != nil && mc.Spec.Bedrock.IRSARoleArn != "" {
 			out[saAnnotationIRSA] = mc.Spec.Bedrock.IRSARoleArn
 		}
-	case "vertex":
+	case providerVertex:
 		if mc.Spec.Vertex != nil && mc.Spec.Vertex.GCPServiceAccount != "" {
 			out[saAnnotationWorkloadIdentity] = mc.Spec.Vertex.GCPServiceAccount
 		}
@@ -64,14 +78,14 @@ func modelProviderEnv(mc *karov1alpha1.ModelConfig) []corev1.EnvVar {
 		{Name: "KARO_MODEL_PROVIDER", Value: mc.Spec.Provider},
 	}
 	switch normalizeProvider(mc.Spec.Provider) {
-	case "anthropic":
+	case providerAnthropic:
 		if sel := mc.Spec.APIKeySecret; sel != nil {
 			env = append(env, secretEnv("ANTHROPIC_API_KEY", sel))
 		}
 		if base := preferredBaseURL(mc); base != "" {
 			env = append(env, corev1.EnvVar{Name: "ANTHROPIC_BASE_URL", Value: base})
 		}
-	case "openai":
+	case providerOpenAI:
 		if sel := mc.Spec.APIKeySecret; sel != nil {
 			env = append(env, secretEnv("OPENAI_API_KEY", sel))
 		}
@@ -80,7 +94,7 @@ func modelProviderEnv(mc *karov1alpha1.ModelConfig) []corev1.EnvVar {
 		if base := preferredBaseURL(mc); base != "" {
 			env = append(env, corev1.EnvVar{Name: "OPENAI_BASE_URL", Value: base})
 		}
-	case "bedrock":
+	case providerBedrock:
 		if bc := mc.Spec.Bedrock; bc != nil {
 			env = append(env,
 				corev1.EnvVar{Name: "AWS_REGION", Value: bc.Region},
@@ -88,7 +102,7 @@ func modelProviderEnv(mc *karov1alpha1.ModelConfig) []corev1.EnvVar {
 				corev1.EnvVar{Name: "CLAUDE_CODE_USE_BEDROCK", Value: "1"},
 			)
 		}
-	case "vertex":
+	case providerVertex:
 		if vc := mc.Spec.Vertex; vc != nil {
 			env = append(env,
 				corev1.EnvVar{Name: "CLOUD_ML_REGION", Value: vc.Location},
@@ -99,7 +113,7 @@ func modelProviderEnv(mc *karov1alpha1.ModelConfig) []corev1.EnvVar {
 				corev1.EnvVar{Name: "GOOGLE_GENAI_USE_VERTEXAI", Value: "true"},
 			)
 		}
-	case "stub":
+	case providerStub:
 		// Stub provider: serialize the canned responses + default into env
 		// vars the agent-runtime-mcp sidecar (and harnesses) can short-
 		// circuit on. The harness contract is:
@@ -159,10 +173,10 @@ func preferredBaseURL(mc *karov1alpha1.ModelConfig) string {
 // four canonical names.
 func normalizeProvider(p string) string {
 	switch p {
-	case "aws-bedrock":
-		return "bedrock"
-	case "google-vertex", "vertex-ai":
-		return "vertex"
+	case providerAWSBedrock:
+		return providerBedrock
+	case providerGoogleVertex, providerVertexAI:
+		return providerVertex
 	}
 	return p
 }
@@ -176,15 +190,15 @@ func validateProviderForCredentials(mc *karov1alpha1.ModelConfig) error {
 		return nil
 	}
 	switch normalizeProvider(mc.Spec.Provider) {
-	case "bedrock":
+	case providerBedrock:
 		if mc.Spec.Bedrock == nil || mc.Spec.Bedrock.IRSARoleArn == "" {
 			return fmt.Errorf("ModelConfig %s provider=bedrock requires spec.bedrock.irsaRoleArn", mc.Name)
 		}
-	case "vertex":
+	case providerVertex:
 		if mc.Spec.Vertex == nil || mc.Spec.Vertex.GCPServiceAccount == "" {
 			return fmt.Errorf("ModelConfig %s provider=vertex requires spec.vertex.gcpServiceAccount", mc.Name)
 		}
-	case "anthropic", "openai":
+	case providerAnthropic, providerOpenAI:
 		// API key is allowed to be missing when using a gateway that
 		// applies its own auth. We don't reject this; the user gets to
 		// decide whether the gateway covers it.

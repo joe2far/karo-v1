@@ -4,9 +4,9 @@ import "testing"
 
 func TestParseApprovalAnnotation(t *testing.T) {
 	tests := []struct {
-		in            string
-		wantVerdict   string
-		wantNotes     string
+		in          string
+		wantVerdict string
+		wantNotes   string
 	}{
 		{"approve", "approve", ""},
 		{"approve: LGTM", "approve", "LGTM"},

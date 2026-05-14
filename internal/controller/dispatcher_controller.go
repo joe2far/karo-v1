@@ -134,33 +134,7 @@ func (r *DispatcherReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				continue
 			}
 
-			// Resolve SkillPrompt from AgentSpec capabilities for the matched task type.
-			// Precedence: inline SkillPrompt > SkillRef (resolves to Skill.spec.prompt).
-			// Falling back to empty string is fine -- the agent harness
-			// concatenates with the AgentSpec's systemPrompt.
-			var skillPrompt string
-			for _, cap := range agentSpec.Spec.Capabilities {
-				if cap.Name != string(task.Type) {
-					continue
-				}
-				if cap.SkillPrompt != nil && cap.SkillPrompt.Inline != "" {
-					skillPrompt = cap.SkillPrompt.Inline
-					break
-				}
-				if cap.SkillRef != nil && cap.SkillRef.Name != "" {
-					var skill karov1alpha1.Skill
-					skillKey := types.NamespacedName{Name: cap.SkillRef.Name, Namespace: dispatcher.Namespace}
-					if err := r.Get(ctx, skillKey, &skill); err == nil {
-						if skill.Spec.Prompt.Inline != "" {
-							skillPrompt = skill.Spec.Prompt.Inline
-						}
-					} else {
-						r.Recorder.Eventf(&dispatcher, corev1.EventTypeWarning, "SkillNotFound",
-							"AgentCapability %s.skillRef points at missing Skill %s: %v", cap.Name, cap.SkillRef.Name, err)
-					}
-					break
-				}
-			}
+			skillPrompt := r.resolveSkillPrompt(ctx, &dispatcher, &agentSpec, task)
 
 			// Find the AgentMailbox for this agent. Resolve the name through
 			// the dispatcher's messaging.mailboxPattern so the AgentTeam
@@ -477,6 +451,35 @@ func (r *DispatcherReconciler) persistDispatchedTransitions(ctx context.Context,
 		fresh.Status.LastDispatchedAt = &now
 		return r.Status().Update(ctx, &fresh)
 	})
+}
+
+// resolveSkillPrompt walks AgentSpec.spec.capabilities for the matched task
+// type and returns the inline skill prompt to inject into the mailbox
+// message. Precedence: inline SkillPrompt > SkillRef (resolves to the
+// referenced Skill's spec.prompt.inline). Returns "" when no capability
+// matches; the harness then concatenates only the AgentSpec's
+// systemPrompt.
+func (r *DispatcherReconciler) resolveSkillPrompt(ctx context.Context, dispatcher *karov1alpha1.Dispatcher, agentSpec *karov1alpha1.AgentSpec, task karov1alpha1.Task) string {
+	for _, cap := range agentSpec.Spec.Capabilities {
+		if cap.Name != string(task.Type) {
+			continue
+		}
+		if cap.SkillPrompt != nil && cap.SkillPrompt.Inline != "" {
+			return cap.SkillPrompt.Inline
+		}
+		if cap.SkillRef != nil && cap.SkillRef.Name != "" {
+			var skill karov1alpha1.Skill
+			skillKey := types.NamespacedName{Name: cap.SkillRef.Name, Namespace: dispatcher.Namespace}
+			if err := r.Get(ctx, skillKey, &skill); err != nil {
+				r.Recorder.Eventf(dispatcher, corev1.EventTypeWarning, "SkillNotFound",
+					"AgentCapability %s.skillRef points at missing Skill %s: %v", cap.Name, cap.SkillRef.Name, err)
+				return ""
+			}
+			return skill.Spec.Prompt.Inline
+		}
+		return ""
+	}
+	return ""
 }
 
 // taskAssignmentMessageID is the deterministic dedup key for a task

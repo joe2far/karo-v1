@@ -684,7 +684,7 @@ func (r *AgentInstanceReconciler) mailboxToAgentInstances(ctx context.Context, o
 	if err := r.List(ctx, &instList, client.InNamespace(mailbox.Namespace)); err != nil {
 		return nil
 	}
-	var out []reconcile.Request
+	out := make([]reconcile.Request, 0, len(instList.Items))
 	for i := range instList.Items {
 		inst := &instList.Items[i]
 		if inst.Spec.AgentSpecRef.Name != mailbox.Spec.AgentSpecRef.Name {
