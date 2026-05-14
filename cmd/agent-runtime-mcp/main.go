@@ -31,6 +31,20 @@ func main() {
 		}
 	}()
 
+	// Start stub model-provider HTTP shim when KARO_STUB_PROVIDER=1.
+	// Listens on the port the operator stamped into ANTHROPIC_BASE_URL /
+	// OPENAI_BASE_URL so harnesses think they're talking to the real
+	// model API but get canned responses. Idle (returns nil) in
+	// production where KARO_STUB_PROVIDER is unset.
+	if stub := karoruntime.NewStubServerFromEnv(); stub != nil {
+		stubPort := karoruntime.GetEnvOrDefault("KARO_STUB_PORT", "9876")
+		go func() {
+			if err := stub.Serve(":" + stubPort); err != nil {
+				fmt.Fprintf(os.Stderr, "Stub server error: %v\n", err)
+			}
+		}()
+	}
+
 	// Run MCP server on stdio
 	if err := server.Serve(ctx, os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "MCP server error: %v\n", err)
