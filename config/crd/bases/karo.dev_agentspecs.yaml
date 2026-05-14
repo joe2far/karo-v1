@@ -85,6 +85,11 @@ spec:
                         type: string
                       type: array
                     skillPrompt:
+                      description: |-
+                        SkillPrompt is an inline or ConfigMap-backed prompt the dispatcher
+                        injects on each task assignment. Mutually exclusive with SkillRef
+                        (controller picks SkillPrompt if both are set; surfaces a warning
+                        event).
                       properties:
                         configMapRef:
                           properties:
@@ -105,6 +110,27 @@ spec:
                       - message: either inline (non-empty) or configMapRef must be
                           set
                         rule: (has(self.inline) && self.inline != ”) || has(self.configMapRef)
+                    skillRef:
+                      description: |-
+                        SkillRef points at a namespace-scoped Skill CRD whose spec.prompt
+                        the dispatcher resolves at dispatch time, then injects as the
+                        mailbox message's skillPrompt -- the harness pathway is unchanged
+                        (zero harness change required). Use this when multiple agents in a
+                        namespace should share a single reusable skill bundle.
+                      properties:
+                        name:
+                          default: ""
+                          description: |-
+                            Name of the referent.
+                            This field is effectively required, but due to backwards compatibility is
+                            allowed to be empty. Instances of this type with an empty value here are
+                            almost certainly wrong.
+                            TODO: Add other useful fields. apiVersion, kind, uid?
+                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                            TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
+                          type: string
+                      type: object
+                      x-kubernetes-map-type: atomic
                   required:
                   - name
                   type: object

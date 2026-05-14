@@ -1,9 +1,10 @@
 {{- if .Values.installCRDs }}
+---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.16.5
+    controller-gen.kubebuilder.io/version: v0.15.0
   name: agentspecs.karo.dev
 spec:
   group: karo.dev
@@ -48,16 +49,20 @@ spec:
                 items:
                   properties:
                     mountPath:
+                      minLength: 1
                       type: string
                     name:
+                      minLength: 1
                       type: string
                     source:
                       properties:
                         configMapRef:
                           properties:
                             key:
+                              minLength: 1
                               type: string
                             name:
+                              minLength: 1
                               type: string
                           required:
                           - key
@@ -74,18 +79,26 @@ spec:
                 items:
                   properties:
                     name:
+                      minLength: 1
                       type: string
                     requiredTools:
                       items:
                         type: string
                       type: array
                     skillPrompt:
+                      description: |-
+                        SkillPrompt is an inline or ConfigMap-backed prompt the dispatcher
+                        injects on each task assignment. Mutually exclusive with SkillRef
+                        (controller picks SkillPrompt if both are set; surfaces a warning
+                        event).
                       properties:
                         configMapRef:
                           properties:
                             key:
+                              minLength: 1
                               type: string
                             name:
+                              minLength: 1
                               type: string
                           required:
                           - key
@@ -94,14 +107,63 @@ spec:
                         inline:
                           type: string
                       type: object
+                      x-kubernetes-validations:
+                      - message: either inline (non-empty) or configMapRef must be
+                          set
+                        rule: (has(self.inline) && self.inline != ”) || has(self.configMapRef)
+                    skillRef:
+                      description: |-
+                        SkillRef points at a namespace-scoped Skill CRD whose spec.prompt
+                        the dispatcher resolves at dispatch time, then injects as the
+                        mailbox message's skillPrompt -- the harness pathway is unchanged
+                        (zero harness change required). Use this when multiple agents in a
+                        namespace should share a single reusable skill bundle.
+                      properties:
+                        name:
+                          default: ""
+                          description: |-
+                            Name of the referent.
+                            This field is effectively required, but due to backwards compatibility is
+                            allowed to be empty. Instances of this type with an empty value here are
+                            almost certainly wrong.
+                            TODO: Add other useful fields. apiVersion, kind, uid?
+                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                            TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
+                          type: string
+                      type: object
+                      x-kubernetes-map-type: atomic
                   required:
                   - name
                   type: object
+                minItems: 1
                 type: array
               dispatchable:
                 type: boolean
+              gatewayRef:
+                description: |-
+                  GatewayRef points at a native Gateway API resource
+                  (gateway.networking.k8s.io/v1 Gateway) running the agentgateway.dev
+                  data plane. Used as a namespace default for both LLM and MCP
+                  traffic when the referenced ModelConfig/ToolSet do not pin a
+                  gateway of their own. An explicit gatewayRef on a ModelConfig or
+                  ToolSet takes precedence over this default.
+                properties:
+                  name:
+                    default: ""
+                    description: |-
+                      Name of the referent.
+                      This field is effectively required, but due to backwards compatibility is
+                      allowed to be empty. Instances of this type with an empty value here are
+                      almost certainly wrong.
+                      TODO: Add other useful fields. apiVersion, kind, uid?
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                      TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
               maxContextTokens:
                 format: int64
+                minimum: 0
                 type: integer
               memoryRef:
                 description: |-
@@ -115,7 +177,9 @@ spec:
                       This field is effectively required, but due to backwards compatibility is
                       allowed to be empty. Instances of this type with an empty value here are
                       almost certainly wrong.
+                      TODO: Add other useful fields. apiVersion, kind, uid?
                       More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                      TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
                     type: string
                 type: object
                 x-kubernetes-map-type: atomic
@@ -131,15 +195,22 @@ spec:
                       This field is effectively required, but due to backwards compatibility is
                       allowed to be empty. Instances of this type with an empty value here are
                       almost certainly wrong.
+                      TODO: Add other useful fields. apiVersion, kind, uid?
                       More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                      TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
                     type: string
                 type: object
                 x-kubernetes-map-type: atomic
               onContextExhaustion:
+                enum:
+                - restart
+                - checkpoint
+                - terminate
                 type: string
               runtime:
                 properties:
                   image:
+                    minLength: 1
                     type: string
                   resources:
                     description: ResourceRequirements describes the compute resource
@@ -150,8 +221,10 @@ spec:
                           Claims lists the names of resources, defined in spec.resourceClaims,
                           that are used by this container.
 
+
                           This is an alpha field and requires enabling the
                           DynamicResourceAllocation feature gate.
+
 
                           This field is immutable. It can only be set for containers.
                         items:
@@ -210,7 +283,9 @@ spec:
                       This field is effectively required, but due to backwards compatibility is
                       allowed to be empty. Instances of this type with an empty value here are
                       almost certainly wrong.
+                      TODO: Add other useful fields. apiVersion, kind, uid?
                       More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                      TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
                     type: string
                 type: object
                 x-kubernetes-map-type: atomic
@@ -218,26 +293,39 @@ spec:
                 properties:
                   cooldownSeconds:
                     format: int32
+                    minimum: 0
                     type: integer
                   maxInstances:
                     format: int32
+                    maximum: 100
+                    minimum: 0
                     type: integer
                   minInstances:
                     format: int32
+                    minimum: 0
                     type: integer
                   startPolicy:
+                    default: OnDemand
+                    enum:
+                    - OnDemand
+                    - Immediate
                     type: string
                 required:
                 - maxInstances
                 - minInstances
                 type: object
+                x-kubernetes-validations:
+                - message: maxInstances must be >= minInstances
+                  rule: self.maxInstances >= self.minInstances
               systemPrompt:
                 properties:
                   configMapRef:
                     properties:
                       key:
+                        minLength: 1
                         type: string
                       name:
+                        minLength: 1
                         type: string
                     required:
                     - key
@@ -246,6 +334,9 @@ spec:
                   inline:
                     type: string
                 type: object
+                x-kubernetes-validations:
+                - message: either inline (non-empty) or configMapRef must be set
+                  rule: (has(self.inline) && self.inline != ”) || has(self.configMapRef)
               toolSetRef:
                 description: |-
                   LocalObjectReference contains enough information to let you locate the
@@ -258,7 +349,9 @@ spec:
                       This field is effectively required, but due to backwards compatibility is
                       allowed to be empty. Instances of this type with an empty value here are
                       almost certainly wrong.
+                      TODO: Add other useful fields. apiVersion, kind, uid?
                       More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                      TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
                     type: string
                 type: object
                 x-kubernetes-map-type: atomic
@@ -281,7 +374,9 @@ spec:
                                 This field is effectively required, but due to backwards compatibility is
                                 allowed to be empty. Instances of this type with an empty value here are
                                 almost certainly wrong.
+                                TODO: Add other useful fields. apiVersion, kind, uid?
                                 More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
                               type: string
                             optional:
                               description: Specify whether the Secret or its key must
@@ -292,12 +387,21 @@ spec:
                           type: object
                           x-kubernetes-map-type: atomic
                         host:
+                          minLength: 1
                           type: string
                         name:
+                          minLength: 1
                           type: string
                         scope:
+                          enum:
+                          - push
+                          - pull
+                          - read
                           type: string
                         type:
+                          enum:
+                          - token
+                          - ssh
                           type: string
                       required:
                       - credentialSecret
@@ -315,6 +419,11 @@ spec:
             - runtime
             - systemPrompt
             type: object
+            x-kubernetes-validations:
+            - message: maxInstances must be >= minInstances
+              rule: self.scaling.maxInstances >= self.scaling.minInstances
+            - message: runtime.image is required
+              rule: self.runtime.image != ”
           status:
             properties:
               activeInstances:
@@ -322,8 +431,16 @@ spec:
                 type: integer
               conditions:
                 items:
-                  description: Condition contains details for one aspect of the current
-                    state of this API Resource.
+                  description: "Condition contains details for one aspect of the current
+                    state of this API Resource.\n---\nThis struct is intended for
+                    direct use as an array at the field path .status.conditions.  For
+                    example,\n\n\n\ttype FooStatus struct{\n\t    // Represents the
+                    observations of a foo's current state.\n\t    // Known .status.conditions.type
+                    are: \"Available\", \"Progressing\", and \"Degraded\"\n\t    //
+                    +patchMergeKey=type\n\t    // +patchStrategy=merge\n\t    // +listType=map\n\t
+                    \   // +listMapKey=type\n\t    Conditions []metav1.Condition `json:\"conditions,omitempty\"
+                    patchStrategy:\"merge\" patchMergeKey:\"type\" protobuf:\"bytes,1,rep,name=conditions\"`\n\n\n\t
+                    \   // other fields\n\t}"
                   properties:
                     lastTransitionTime:
                       description: |-
@@ -364,7 +481,12 @@ spec:
                       - Unknown
                       type: string
                     type:
-                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      description: |-
+                        type of condition in CamelCase or in foo.example.com/CamelCase.
+                        ---
+                        Many .condition.type values are consistent across resources like Available, but because arbitrary conditions can be
+                        useful (see .node.status.conditions), the ability to deconflict is important.
+                        The regex it matches is (dns1123SubdomainFmt/)?(qualifiedNameFmt)
                       maxLength: 316
                       pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
                       type: string

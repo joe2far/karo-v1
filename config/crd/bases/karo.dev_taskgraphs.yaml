@@ -351,6 +351,35 @@ spec:
               taskStatuses:
                 additionalProperties:
                   properties:
+                    approvalDecidedAt:
+                      description: |-
+                        ApprovalDecidedAt is the timestamp the verdict was recorded. Used
+                        by the timeout path to distinguish "decided now" from "decided
+                        before the timeout fired".
+                      format: date-time
+                      type: string
+                    approvalDecidedBy:
+                      description: |-
+                        ApprovalDecidedBy is a free-text identifier of who approved -- a
+                        Slack user, an "kubectl-annotated" sentinel, or a service account.
+                      type: string
+                    approvalNotes:
+                      description: |-
+                        ApprovalNotes is the reviewer's free-text explanation. Surfaced
+                        into FailureNotes on reject.
+                      type: string
+                    approvalVerdict:
+                      description: |-
+                        ApprovalVerdict resolves an AwaitingApproval task. The AgentChannel
+                        reconciler reads this field (or the TaskGraph annotation
+                        karo.dev/approval-<taskID>) to transition the task:
+                          approve -> Closed (the task counts as successfully completed)
+                          reject  -> Failed (failureNotes set from ApprovalNotes)
+                        Empty means no verdict has arrived yet -- still AwaitingApproval.
+                      enum:
+                      - approve
+                      - reject
+                      type: string
                     assignedAt:
                       format: date-time
                       type: string
@@ -377,6 +406,20 @@ spec:
                       - passRate
                       - passed
                       type: object
+                    evalRunAttempts:
+                      description: |-
+                        EvalRunAttempts counts how many times the eval gate runner has tried
+                        (and possibly failed) to produce an EvalResult for this task. Bounded
+                        by the controller's evalGateMaxRunAttempts so a broken judge endpoint
+                        can't livelock the task in EvalPending forever.
+                      format: int32
+                      type: integer
+                    evalRunLastError:
+                      description: |-
+                        EvalRunLastError is the most recent eval runner error (empty when
+                        the latest attempt succeeded). Surfaced so users can diagnose without
+                        reading operator logs.
+                      type: string
                     failureNotes:
                       type: string
                     phase:

@@ -1,9 +1,10 @@
 {{- if .Values.installCRDs }}
+---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.16.5
+    controller-gen.kubebuilder.io/version: v0.15.0
   name: agentmailboxes.karo.dev
 spec:
   group: karo.dev
@@ -50,6 +51,7 @@ spec:
               acceptedMessageTypes:
                 items:
                   type: string
+                minItems: 1
                 type: array
               agentSpecRef:
                 description: |-
@@ -63,7 +65,9 @@ spec:
                       This field is effectively required, but due to backwards compatibility is
                       allowed to be empty. Instances of this type with an empty value here are
                       almost certainly wrong.
+                      TODO: Add other useful fields. apiVersion, kind, uid?
                       More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                      TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
                     type: string
                 type: object
                 x-kubernetes-map-type: atomic
@@ -71,17 +75,34 @@ spec:
                 properties:
                   pollingIntervalSeconds:
                     format: int32
+                    minimum: 1
                     type: integer
                   type:
+                    description: |-
+                      Delivery type. Spec doc names polling | webhook | env-inject and code
+                      historically used pull | push; both spellings are accepted here so
+                      existing manifests keep applying. The runtime treats polling/pull
+                      equivalently; webhook is reserved for future use; env-inject is
+                      noted as deferred.
+                    enum:
+                    - pull
+                    - push
+                    - polling
+                    - webhook
+                    - env-inject
                     type: string
                 required:
                 - type
                 type: object
               maxMessageSizeBytes:
                 format: int32
+                minimum: 0
                 type: integer
               maxPendingMessages:
+                default: 100
                 format: int32
+                maximum: 10000
+                minimum: 1
                 type: integer
             required:
             - acceptedMessageTypes
@@ -92,8 +113,16 @@ spec:
             properties:
               conditions:
                 items:
-                  description: Condition contains details for one aspect of the current
-                    state of this API Resource.
+                  description: "Condition contains details for one aspect of the current
+                    state of this API Resource.\n---\nThis struct is intended for
+                    direct use as an array at the field path .status.conditions.  For
+                    example,\n\n\n\ttype FooStatus struct{\n\t    // Represents the
+                    observations of a foo's current state.\n\t    // Known .status.conditions.type
+                    are: \"Available\", \"Progressing\", and \"Degraded\"\n\t    //
+                    +patchMergeKey=type\n\t    // +patchStrategy=merge\n\t    // +listType=map\n\t
+                    \   // +listMapKey=type\n\t    Conditions []metav1.Condition `json:\"conditions,omitempty\"
+                    patchStrategy:\"merge\" patchMergeKey:\"type\" protobuf:\"bytes,1,rep,name=conditions\"`\n\n\n\t
+                    \   // other fields\n\t}"
                   properties:
                     lastTransitionTime:
                       description: |-
@@ -134,7 +163,12 @@ spec:
                       - Unknown
                       type: string
                     type:
-                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      description: |-
+                        type of condition in CamelCase or in foo.example.com/CamelCase.
+                        ---
+                        Many .condition.type values are consistent across resources like Available, but because arbitrary conditions can be
+                        useful (see .node.status.conditions), the ability to deconflict is important.
+                        The regex it matches is (dns1123SubdomainFmt/)?(qualifiedNameFmt)
                       maxLength: 316
                       pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
                       type: string
@@ -156,6 +190,7 @@ spec:
                 items:
                   properties:
                     messageId:
+                      minLength: 1
                       type: string
                     messageType:
                       type: string
