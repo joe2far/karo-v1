@@ -1,0 +1,19 @@
+# kind binding: TeamBinding that satisfies sample-team's spec.requires.
+#
+# Only the non-optional require (models/main) is satisfied here. The
+# optional requires (github-pat, approvals, default sandbox) are left
+# unbound; AgentTeam.status.unsatisfiedRequires will list them as
+# informational misses, but the team will still go to Ready and the
+# AgentInstance reconciler will create pods.
+apiVersion: karo.dev/v1alpha1
+kind: TeamBinding
+metadata:
+  name: sample-team-kind
+spec:
+  teamRef:
+    name: sample-team
+  bindings:
+    models:
+      - name: main
+        modelConfigRef:
+          name: main

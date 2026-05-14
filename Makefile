@@ -97,10 +97,32 @@ help: ## Display this help.
 .PHONY: manifests
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
 	$(CONTROLLER_GEN) rbac:roleName=manager-role crd:allowDangerousTypes=true webhook paths="./..." output:crd:artifacts:config=config/crd/bases
+	@$(MAKE) sync-chart-crds
 
 .PHONY: generate
 generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and DeepCopyObject method implementations.
 	$(CONTROLLER_GEN) object:headerFile="hack/boilerplate.go.txt" paths="./..."
+
+.PHONY: sync-chart-crds
+sync-chart-crds: ## Copy config/crd/bases/*.yaml into the Helm chart with the installCRDs gate. Keeps kustomize and helm users on the same admission validation.
+	@mkdir -p charts/karo/templates/crds
+	@for f in config/crd/bases/*.yaml; do \
+		name=$$(basename $$f); \
+		out=charts/karo/templates/crds/$$name; \
+		echo "syncing $$out"; \
+		echo '{{- if .Values.installCRDs }}' > $$out; \
+		cat $$f >> $$out; \
+		echo '{{- end }}' >> $$out; \
+	done
+
+.PHONY: verify-generated
+verify-generated: manifests generate ## Fail if `make manifests generate` produces a diff. Wire this into CI to catch drift before users do.
+	@if [ -n "$$(git status --porcelain api/ config/ charts/karo/templates/crds/)" ]; then \
+		echo "ERROR: generated artifacts are out of sync with sources." >&2; \
+		echo "Run 'make manifests generate' and commit the result." >&2; \
+		git --no-pager diff --stat api/ config/ charts/karo/templates/crds/ >&2; \
+		exit 1; \
+	fi
 
 .PHONY: fmt
 fmt: ## Run go fmt against code.

@@ -1,7 +1,6 @@
 package v1alpha1
 
 import (
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -76,7 +75,8 @@ func init() {
 	SchemeBuilder.Register(&Skill{}, &SkillList{})
 }
 
-// SkillRef is how an AgentCapability points at a Skill. Same shape as
-// corev1.LocalObjectReference (name only -- namespace is the AgentSpec's
-// namespace) so AgentCapability stays small.
-type SkillRef = corev1.LocalObjectReference
+// AgentCapability uses *corev1.LocalObjectReference directly for its
+// skillRef field (see agentspec_types.go) -- a type alias here is
+// unused, and recent controller-gen versions try to generate DeepCopy
+// methods on the alias which Go rejects ("cannot define new methods on
+// non-local type"). Kept as a comment for breadcrumb purposes.

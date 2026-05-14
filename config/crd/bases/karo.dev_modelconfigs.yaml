@@ -143,6 +143,38 @@ spec:
                     minimum: 0
                     type: integer
                 type: object
+              stub:
+                description: |-
+                  StubConfig configures a local-development-only model provider that
+                  returns canned responses without making any external API call. Required
+                  for `karo dev up` to work without real cloud credentials. Gated off in
+                  production via the `karo.dev/disable-stub-provider: "true"` namespace
+                  annotation -- the ModelConfig controller refuses to reach Ready phase
+                  for a stub provider in such a namespace.
+                properties:
+                  defaultResponse:
+                    description: |-
+                      DefaultResponse is returned when no Responses key matches the
+                      dispatched task type. Defaults to a stable placeholder if unset.
+                    type: string
+                  latencyMs:
+                    description: |-
+                      LatencyMs simulates model latency so eval gates / timeouts can be
+                      exercised offline. Bounded to [0, 60000].
+                    format: int32
+                    maximum: 60000
+                    minimum: 0
+                    type: integer
+                  responses:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      Responses maps a task type (e.g. "impl", "review") to the literal
+                      string the stub provider returns when that task type is dispatched.
+                      Keys are matched against TaskAssignedPayload.TaskType. Unmatched
+                      types fall through to DefaultResponse.
+                    type: object
+                type: object
               vertex:
                 properties:
                   endpointOverride:
@@ -165,14 +197,16 @@ spec:
             - provider
             type: object
             x-kubernetes-validations:
-            - message: 'provider must be one of: anthropic, openai, bedrock (aws-bedrock), vertex (google-vertex), ollama, stub'
+            - message: 'provider must be one of: anthropic, openai, bedrock (aws-bedrock),
+                vertex (google-vertex), ollama, stub'
               rule: self.provider in ['anthropic','openai','bedrock','aws-bedrock','vertex','google-vertex','ollama','stub']
             - message: bedrock config is required when provider is bedrock
               rule: '!(self.provider in [''bedrock'',''aws-bedrock'']) || has(self.bedrock)'
             - message: vertex config is required when provider is vertex
               rule: '!(self.provider in [''vertex'',''google-vertex'']) || has(self.vertex)'
             - message: apiKeySecret is required for anthropic and openai providers
-              rule: '(self.provider in [''bedrock'',''aws-bedrock'',''vertex'',''google-vertex'',''ollama'',''stub'']) || has(self.apiKeySecret)'
+              rule: (self.provider in ['bedrock','aws-bedrock','vertex','google-vertex','ollama','stub'])
+                || has(self.apiKeySecret)
           status:
             properties:
               conditions:

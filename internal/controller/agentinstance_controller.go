@@ -70,6 +70,12 @@ type EffectiveBindings struct {
 	// been created yet so the sidecar's KARO_MAILBOX env still resolves
 	// once the AgentTeam reconciler finishes its first pass.
 	MailboxName string
+
+	// Team is the AgentTeam this AgentSpec belongs to (nil for standalone
+	// AgentSpecs). The AgentInstance reconciler reads Team.Status.Phase to
+	// detect Unbound teams (TeamBinding-required resources not yet
+	// supplied) and refuses to create a pod until the binding is in place.
+	Team *karov1alpha1.AgentTeam
 }
 
 // AgentInstanceReconciler reconciles a AgentInstance object
@@ -228,6 +234,35 @@ func (r *AgentInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	bindings, err := r.resolveEffectiveBindings(ctx, &agentSpec)
 	if err != nil {
 		logger.Error(err, "failed to resolve effective bindings")
+	}
+
+	// If the AgentSpec belongs to a team with unsatisfied required bindings,
+	// don't create the pod -- there's no credential, no model config, and
+	// the pod would just sit failing. Surface a Blocked phase + condition
+	// so the user sees the problem at the AgentInstance level (the spec
+	// envisioned this as an admission-webhook rejection; C6 retired the
+	// webhook plumbing for v0.4.0-alpha so we enforce it in the
+	// reconciler instead). Requeue periodically so the pod comes up
+	// automatically as soon as a matching TeamBinding lands.
+	if bindings != nil && bindings.Team != nil && bindings.Team.Status.Phase == "Unbound" {
+		instance.Status.Phase = karov1alpha1.AgentInstancePhasePending
+		reason := "BindingUnsatisfied"
+		message := fmt.Sprintf("AgentTeam %s has unsatisfied required bindings: %v -- apply a matching TeamBinding before the pod will start", bindings.Team.Name, bindings.Team.Status.UnsatisfiedRequires)
+		setCondition(&instance.Status.Conditions, metav1.Condition{
+			Type:               PhaseReady,
+			Status:             metav1.ConditionFalse,
+			ObservedGeneration: instance.Generation,
+			LastTransitionTime: metav1.Now(),
+			Reason:             reason,
+			Message:            message,
+		})
+		r.Recorder.Eventf(&instance, corev1.EventTypeWarning, reason, "%s", message)
+		if err := r.Status().Update(ctx, &instance); err != nil {
+			return ctrl.Result{}, err
+		}
+		// Re-reconcile when the TeamBinding lands (the bindingToTeam +
+		// AgentTeam Watches() chain will requeue this AgentInstance).
+		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 	}
 
 	// Surface a config-level error before we provision RBAC -- e.g.
@@ -400,6 +435,7 @@ func (r *AgentInstanceReconciler) resolveEffectiveBindings(ctx context.Context, 
 	if team == nil {
 		return bindings, nil
 	}
+	bindings.Team = team
 
 	// Apply team shared resources as fallback where AgentSpec has no override
 	if bindings.ModelConfigRef == "" && team.Spec.SharedResources.ModelConfigRef != nil {
@@ -668,7 +704,49 @@ func (r *AgentInstanceReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			&karov1alpha1.AgentMailbox{},
 			handler.EnqueueRequestsFromMapFunc(r.mailboxToAgentInstances),
 		).
+		// Watch AgentTeam phase transitions so a BindingUnsatisfied -> Ready
+		// flip (the operator applying a matching TeamBinding) unblocks the
+		// AgentInstance promptly instead of waiting for the 30s requeue.
+		Watches(
+			&karov1alpha1.AgentTeam{},
+			handler.EnqueueRequestsFromMapFunc(r.teamToAgentInstances),
+		).
 		Complete(r)
+}
+
+// teamToAgentInstances enqueues every AgentInstance whose AgentSpec is a
+// member of the given AgentTeam. Used to wake blocked AgentInstances the
+// instant a TeamBinding makes its team Ready.
+func (r *AgentInstanceReconciler) teamToAgentInstances(ctx context.Context, obj client.Object) []reconcile.Request {
+	team, ok := obj.(*karov1alpha1.AgentTeam)
+	if !ok {
+		return nil
+	}
+	memberSpecs := map[string]bool{}
+	for _, m := range team.Spec.Agents {
+		memberSpecs[m.AgentSpecRef.Name] = true
+	}
+	if len(memberSpecs) == 0 {
+		return nil
+	}
+	var instList karov1alpha1.AgentInstanceList
+	if err := r.List(ctx, &instList, client.InNamespace(team.Namespace)); err != nil {
+		return nil
+	}
+	out := make([]reconcile.Request, 0, len(instList.Items))
+	for i := range instList.Items {
+		inst := &instList.Items[i]
+		if !memberSpecs[inst.Spec.AgentSpecRef.Name] {
+			continue
+		}
+		out = append(out, reconcile.Request{
+			NamespacedName: types.NamespacedName{
+				Name:      inst.Name,
+				Namespace: inst.Namespace,
+			},
+		})
+	}
+	return out
 }
 
 // mailboxToAgentInstances returns the AgentInstances whose AgentSpec matches

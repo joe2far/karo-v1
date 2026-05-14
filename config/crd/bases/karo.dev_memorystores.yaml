@@ -89,6 +89,12 @@ spec:
                     - projectId
                     type: object
                   type:
+                    description: |-
+                      Backend store implementation. `inmemory` is a single-pod, non-durable
+                      store useful for tests; `mem0`, `redis`, `pgvector` are external
+                      vector stores; `custom` lets a future adapter ship without an
+                      enum bump. Note: the redis/pgvector adapters are not yet implemented;
+                      the spec doc tracks them under the spec/runtime backend matrix.
                     enum:
                     - inmemory
                     - mem0

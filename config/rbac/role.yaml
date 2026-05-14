@@ -26,6 +26,14 @@ rules:
 - apiGroups:
   - ""
   resources:
+  - namespaces
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ""
+  resources:
   - pods
   verbs:
   - create
@@ -42,6 +50,18 @@ rules:
   verbs:
   - get
   - list
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - serviceaccounts
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
   - watch
 - apiGroups:
   - ""
@@ -430,6 +450,32 @@ rules:
 - apiGroups:
   - karo.dev
   resources:
+  - skills
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - karo.dev
+  resources:
+  - skills/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - karo.dev
+  resources:
+  - skills/status
+  verbs:
+  - get
+  - patch
+  - update
+- apiGroups:
+  - karo.dev
+  resources:
   - taskgraphs
   verbs:
   - create
@@ -449,6 +495,32 @@ rules:
   - karo.dev
   resources:
   - taskgraphs/status
+  verbs:
+  - get
+  - patch
+  - update
+- apiGroups:
+  - karo.dev
+  resources:
+  - teambindings
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - karo.dev
+  resources:
+  - teambindings/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - karo.dev
+  resources:
+  - teambindings/status
   verbs:
   - get
   - patch
@@ -498,4 +570,17 @@ rules:
   verbs:
   - get
   - list
+  - watch
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - rolebindings
+  - roles
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
   - watch

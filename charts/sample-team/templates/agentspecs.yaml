@@ -1,0 +1,57 @@
+---
+# Implementer agent. References ModelConfig by name -- this name MUST
+# match a model the TeamBinding satisfies in the user's namespace.
+# `karo binding generate` produces a starter skeleton.
+apiVersion: karo.dev/v1alpha1
+kind: AgentSpec
+metadata:
+  name: {{ .Values.agents.implementer.name }}
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "sample-team.labels" . | nindent 4 }}
+spec:
+  # The shareable promise: this chart names ModelConfig "main", but the
+  # binding picks the concrete ModelConfig (anthropic / openai / stub).
+  # Either supply a ModelConfig named "main" or rename here to match
+  # whatever your binding creates.
+  modelConfigRef:
+    name: main
+  systemPrompt:
+    inline: |
+      You are the implementer. Your job is to take a task description and
+      submit a result using karo_complete_task.
+  capabilities:
+    - name: impl
+  dispatchable: true
+  maxContextTokens: {{ .Values.maxContextTokens }}
+  runtime:
+    image: ghcr.io/joe2far/karo-harness-claude-code:0.4.0-alpha
+  scaling:
+    minInstances: 0
+    maxInstances: 1
+    startPolicy: OnDemand
+---
+apiVersion: karo.dev/v1alpha1
+kind: AgentSpec
+metadata:
+  name: {{ .Values.agents.reviewer.name }}
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "sample-team.labels" . | nindent 4 }}
+spec:
+  modelConfigRef:
+    name: main
+  systemPrompt:
+    inline: |
+      You are the reviewer. Your job is to evaluate the implementer's
+      output (priorResultArtifactRef) and approve or request changes.
+  capabilities:
+    - name: review
+  dispatchable: true
+  maxContextTokens: {{ .Values.maxContextTokens }}
+  runtime:
+    image: ghcr.io/joe2far/karo-harness-claude-code:0.4.0-alpha
+  scaling:
+    minInstances: 0
+    maxInstances: 1
+    startPolicy: OnDemand

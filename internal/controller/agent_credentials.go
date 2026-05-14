@@ -128,6 +128,21 @@ func modelProviderEnv(mc *karov1alpha1.ModelConfig) []corev1.EnvVar {
 		// no API key is configured. The marker switch lets the harness
 		// detect stub mode without parsing ModelConfig from the API.
 		env = append(env, corev1.EnvVar{Name: "KARO_STUB_PROVIDER", Value: "1"})
+		// Point the harnesses' Anthropic / OpenAI clients at the sidecar's
+		// stub HTTP shim (internal/runtime/stub.go) so a harness that
+		// blindly issues an Anthropic / OpenAI request lands on the canned
+		// response instead of trying to reach api.anthropic.com without
+		// credentials. The shim listens on KARO_STUB_PORT (default 9876)
+		// inside the pod; localhost works because the sidecar shares the
+		// pod's network namespace with the harness container.
+		env = append(env,
+			corev1.EnvVar{Name: "ANTHROPIC_BASE_URL", Value: "http://localhost:9876"},
+			corev1.EnvVar{Name: "OPENAI_BASE_URL", Value: "http://localhost:9876/v1"},
+			// A dummy API key so harnesses that refuse to issue a call
+			// without one happily continue. The stub shim ignores it.
+			corev1.EnvVar{Name: "ANTHROPIC_API_KEY", Value: "stub"},
+			corev1.EnvVar{Name: "OPENAI_API_KEY", Value: "stub"},
+		)
 		if sc := mc.Spec.Stub; sc != nil {
 			if sc.DefaultResponse != "" {
 				env = append(env, corev1.EnvVar{Name: "KARO_STUB_DEFAULT", Value: sc.DefaultResponse})

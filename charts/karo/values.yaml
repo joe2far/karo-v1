@@ -5,14 +5,30 @@ image:
   tag: "0.4.0-alpha"
   pullPolicy: IfNotPresent
 
-# Images the operator stamps onto resources it creates: the per-pod
-# agent-runtime-mcp sidecar, the per-AgentChannel gateway Deployment, and
-# the AgentLoop cron-trigger Job. Override (e.g. --set
-# images.agentRuntimeMCP=ghcr.io/your-org/...) for a private registry.
+# Images the operator stamps onto resources it creates.
+#
+# - agentRuntimeMCP: per-pod sidecar that runs the MCP tool server.
+#   Always required.
+# - channelGateway: per-AgentChannel Deployment that bridges Slack /
+#   Telegram / Discord webhooks back into the operator. Only consulted
+#   when `channelGateway.enabled: true` below; the v0.4.0-alpha
+#   approval flow works without it via `kubectl annotate`.
+#
+# (The previous v0.3 `loopTrigger` CronJob image was removed in
+# v0.4.0-alpha when cron triggers moved in-process in the operator. No
+# image, no CronJob -- the AgentLoop reconciler fires cron ticks
+# directly.)
 images:
   agentRuntimeMCP: ghcr.io/joe2far/karo-agent-runtime-mcp:0.4.0-alpha
   channelGateway: ghcr.io/joe2far/karo-channel-gateway:0.4.0-alpha
-  loopTrigger: ghcr.io/joe2far/karo-loop-trigger:0.4.0-alpha
+
+# Channel gateway Deployment opt-in. The image referenced above is not
+# shipped by this repo; flip enabled=true and override the image only
+# when you have a working build. Otherwise the AgentChannel approval
+# flow runs through `kubectl annotate taskgraph/foo
+# karo.dev/approval-<task>=approve`.
+channelGateway:
+  enabled: false
 
 installCRDs: true
 

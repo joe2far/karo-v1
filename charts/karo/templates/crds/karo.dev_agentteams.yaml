@@ -1,9 +1,10 @@
 {{- if .Values.installCRDs }}
+---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.16.5
+    controller-gen.kubebuilder.io/version: v0.15.0
   name: agentteams.karo.dev
 spec:
   group: karo.dev
@@ -62,16 +63,24 @@ spec:
                             This field is effectively required, but due to backwards compatibility is
                             allowed to be empty. Instances of this type with an empty value here are
                             almost certainly wrong.
+                            TODO: Add other useful fields. apiVersion, kind, uid?
                             More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                            TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
                           type: string
                       type: object
                       x-kubernetes-map-type: atomic
                     role:
+                      enum:
+                      - orchestrator
+                      - executor
+                      - evaluator
+                      - reviewer
                       type: string
                   required:
                   - agentSpecRef
                   - role
                   type: object
+                minItems: 1
                 type: array
               description:
                 type: string
@@ -87,7 +96,9 @@ spec:
                       This field is effectively required, but due to backwards compatibility is
                       allowed to be empty. Instances of this type with an empty value here are
                       almost certainly wrong.
+                      TODO: Add other useful fields. apiVersion, kind, uid?
                       More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                      TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
                     type: string
                 type: object
                 x-kubernetes-map-type: atomic
@@ -103,7 +114,9 @@ spec:
                       This field is effectively required, but due to backwards compatibility is
                       allowed to be empty. Instances of this type with an empty value here are
                       almost certainly wrong.
+                      TODO: Add other useful fields. apiVersion, kind, uid?
                       More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                      TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
                     type: string
                 type: object
                 x-kubernetes-map-type: atomic
@@ -119,10 +132,113 @@ spec:
                       This field is effectively required, but due to backwards compatibility is
                       allowed to be empty. Instances of this type with an empty value here are
                       almost certainly wrong.
+                      TODO: Add other useful fields. apiVersion, kind, uid?
                       More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                      TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
                     type: string
                 type: object
                 x-kubernetes-map-type: atomic
+              requires:
+                description: |-
+                  Requires declares the logical resources this team needs a
+                  TeamBinding to supply. The cornerstone of the sharing model: a
+                  team chart can declare `requires: { models: [main], credentials:
+                  [github] }` and ship without any concrete ModelConfig / Secret;
+                  a TeamBinding in the same namespace then satisfies them.
+                properties:
+                  channels:
+                    items:
+                      description: |-
+                        TeamRequiresEntry is one logical name a team needs satisfied. Optional
+                        requires emit warnings but do not block readiness.
+                      properties:
+                        description:
+                          description: Description is a free-text hint for the operator
+                            / TeamBinding author.
+                          type: string
+                        name:
+                          minLength: 1
+                          type: string
+                        optional:
+                          description: |-
+                            Optional marks this require as non-blocking. AgentTeam stays Ready
+                            even if it is unbound; the controller emits an OptionalRequireUnbound
+                            event instead.
+                          type: boolean
+                      required:
+                      - name
+                      type: object
+                    type: array
+                  credentials:
+                    items:
+                      description: |-
+                        TeamRequiresEntry is one logical name a team needs satisfied. Optional
+                        requires emit warnings but do not block readiness.
+                      properties:
+                        description:
+                          description: Description is a free-text hint for the operator
+                            / TeamBinding author.
+                          type: string
+                        name:
+                          minLength: 1
+                          type: string
+                        optional:
+                          description: |-
+                            Optional marks this require as non-blocking. AgentTeam stays Ready
+                            even if it is unbound; the controller emits an OptionalRequireUnbound
+                            event instead.
+                          type: boolean
+                      required:
+                      - name
+                      type: object
+                    type: array
+                  models:
+                    items:
+                      description: |-
+                        TeamRequiresEntry is one logical name a team needs satisfied. Optional
+                        requires emit warnings but do not block readiness.
+                      properties:
+                        description:
+                          description: Description is a free-text hint for the operator
+                            / TeamBinding author.
+                          type: string
+                        name:
+                          minLength: 1
+                          type: string
+                        optional:
+                          description: |-
+                            Optional marks this require as non-blocking. AgentTeam stays Ready
+                            even if it is unbound; the controller emits an OptionalRequireUnbound
+                            event instead.
+                          type: boolean
+                      required:
+                      - name
+                      type: object
+                    type: array
+                  sandboxes:
+                    items:
+                      description: |-
+                        TeamRequiresEntry is one logical name a team needs satisfied. Optional
+                        requires emit warnings but do not block readiness.
+                      properties:
+                        description:
+                          description: Description is a free-text hint for the operator
+                            / TeamBinding author.
+                          type: string
+                        name:
+                          minLength: 1
+                          type: string
+                        optional:
+                          description: |-
+                            Optional marks this require as non-blocking. AgentTeam stays Ready
+                            even if it is unbound; the controller emits an OptionalRequireUnbound
+                            event instead.
+                          type: boolean
+                      required:
+                      - name
+                      type: object
+                    type: array
+                type: object
               sharedResources:
                 properties:
                   memoryRef:
@@ -137,7 +253,9 @@ spec:
                           This field is effectively required, but due to backwards compatibility is
                           allowed to be empty. Instances of this type with an empty value here are
                           almost certainly wrong.
+                          TODO: Add other useful fields. apiVersion, kind, uid?
                           More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                          TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
                         type: string
                     type: object
                     x-kubernetes-map-type: atomic
@@ -153,7 +271,9 @@ spec:
                           This field is effectively required, but due to backwards compatibility is
                           allowed to be empty. Instances of this type with an empty value here are
                           almost certainly wrong.
+                          TODO: Add other useful fields. apiVersion, kind, uid?
                           More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                          TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
                         type: string
                     type: object
                     x-kubernetes-map-type: atomic
@@ -169,7 +289,9 @@ spec:
                           This field is effectively required, but due to backwards compatibility is
                           allowed to be empty. Instances of this type with an empty value here are
                           almost certainly wrong.
+                          TODO: Add other useful fields. apiVersion, kind, uid?
                           More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                          TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
                         type: string
                     type: object
                     x-kubernetes-map-type: atomic
@@ -185,7 +307,9 @@ spec:
                           This field is effectively required, but due to backwards compatibility is
                           allowed to be empty. Instances of this type with an empty value here are
                           almost certainly wrong.
+                          TODO: Add other useful fields. apiVersion, kind, uid?
                           More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                          TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
                         type: string
                     type: object
                     x-kubernetes-map-type: atomic
@@ -199,10 +323,37 @@ spec:
               activeInstances:
                 format: int32
                 type: integer
+              bindingRef:
+                description: |-
+                  BindingRef points at the TeamBinding the controller resolved for
+                  this team (the first one in the namespace whose spec.teamRef
+                  matches). Empty when no binding is present.
+                properties:
+                  name:
+                    default: ""
+                    description: |-
+                      Name of the referent.
+                      This field is effectively required, but due to backwards compatibility is
+                      allowed to be empty. Instances of this type with an empty value here are
+                      almost certainly wrong.
+                      TODO: Add other useful fields. apiVersion, kind, uid?
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                      TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
               conditions:
                 items:
-                  description: Condition contains details for one aspect of the current
-                    state of this API Resource.
+                  description: "Condition contains details for one aspect of the current
+                    state of this API Resource.\n---\nThis struct is intended for
+                    direct use as an array at the field path .status.conditions.  For
+                    example,\n\n\n\ttype FooStatus struct{\n\t    // Represents the
+                    observations of a foo's current state.\n\t    // Known .status.conditions.type
+                    are: \"Available\", \"Progressing\", and \"Degraded\"\n\t    //
+                    +patchMergeKey=type\n\t    // +patchStrategy=merge\n\t    // +listType=map\n\t
+                    \   // +listMapKey=type\n\t    Conditions []metav1.Condition `json:\"conditions,omitempty\"
+                    patchStrategy:\"merge\" patchMergeKey:\"type\" protobuf:\"bytes,1,rep,name=conditions\"`\n\n\n\t
+                    \   // other fields\n\t}"
                   properties:
                     lastTransitionTime:
                       description: |-
@@ -243,7 +394,12 @@ spec:
                       - Unknown
                       type: string
                     type:
-                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      description: |-
+                        type of condition in CamelCase or in foo.example.com/CamelCase.
+                        ---
+                        Many .condition.type values are consistent across resources like Available, but because arbitrary conditions can be
+                        useful (see .node.status.conditions), the ability to deconflict is important.
+                        The regex it matches is (dns1123SubdomainFmt/)?(qualifiedNameFmt)
                       maxLength: 316
                       pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
                       type: string
@@ -256,6 +412,9 @@ spec:
                   type: object
                 type: array
               phase:
+                description: |-
+                  Phase is Ready | Degraded | Partial | Unbound. Unbound is set when
+                  spec.requires has non-optional entries no TeamBinding satisfies.
                 type: string
               readyAgents:
                 format: int32
@@ -263,6 +422,14 @@ spec:
               totalAgents:
                 format: int32
                 type: integer
+              unsatisfiedRequires:
+                description: |-
+                  UnsatisfiedRequires lists "<kind>/<name>" tuples spec.requires
+                  declared but the binding has not bound. Non-optional entries here
+                  flip Phase to Unbound.
+                items:
+                  type: string
+                type: array
             type: object
         type: object
     served: true

@@ -1,0 +1,27 @@
+apiVersion: karo.dev/v1alpha1
+kind: TeamBinding
+metadata:
+  name: sample-team-eks
+spec:
+  teamRef:
+    name: sample-team
+  bindings:
+    models:
+      - name: main
+        modelConfigRef:
+          name: main
+    sandboxes:
+      - name: default
+        sandboxClassRef:
+          name: default
+    # Credential + channel bindings deliberately omitted in this
+    # skeleton. Add them once you've provisioned a sealed-secret PAT
+    # and an AgentChannel pointing at your Slack workspace.
+    # credentials:
+    #   - name: github-pat
+    #     secretRef:
+    #       name: github-pat
+    # channels:
+    #   - name: approvals
+    #     agentChannelRef:
+    #       name: slack-approvals

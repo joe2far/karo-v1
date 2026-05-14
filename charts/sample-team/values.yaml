@@ -1,0 +1,33 @@
+# Sample team chart values.
+#
+# This chart deliberately exposes very few knobs -- the whole point of
+# the sharing model is that environment-specific config (which provider
+# to use, what credentials to mount, which Slack workspace to post to)
+# lives in a TeamBinding, NOT in this chart.
+
+# Namespace the team's CRDs are created in. Override on install:
+#   helm install sample-team charts/sample-team -n karo-demo --create-namespace
+namespace: default
+
+# Per-agent context window in tokens.
+maxContextTokens: 100000
+
+# Default polling interval for the OnDemand scaling start policy.
+mailboxPollIntervalSeconds: 5
+
+# Names of the team's two agents. They are referenced by logical names
+# in the TeamBinding (`fromTeam: main`, etc.) so a swap from Anthropic
+# to OpenAI doesn't require editing these.
+agents:
+  implementer:
+    name: implementer
+    role: executor
+    description: "Writes the change."
+  reviewer:
+    name: reviewer
+    role: reviewer
+    description: "Reviews the implementer's work."
+
+# Whether the team allows agent mutation (karo_add_task) on its
+# TaskGraphs. Turn off for demos that should produce predictable output.
+allowAgentMutation: false

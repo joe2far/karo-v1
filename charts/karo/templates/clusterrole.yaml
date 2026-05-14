@@ -31,10 +31,13 @@ rules:
     resources: ["roles", "rolebindings"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 
-  # Batch resources
+  # Batch resources -- still listed (read-only) so existing CronJobs
+  # from v0.3 clusters can be inspected / GC'd by the operator after
+  # upgrade. v0.4.0-alpha fires cron triggers in-process and does not
+  # create CronJobs of its own.
   - apiGroups: ["batch"]
     resources: ["cronjobs", "jobs"]
-    verbs: ["*"]
+    verbs: ["get", "list", "watch", "delete"]
 
   # Network policies
   - apiGroups: ["networking.k8s.io"]

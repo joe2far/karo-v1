@@ -1,0 +1,15 @@
+apiVersion: karo.dev/v1alpha1
+kind: Dispatcher
+metadata:
+  name: sample-team-dispatcher
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "sample-team.labels" . | nindent 4 }}
+spec:
+  taskGraphSelector:
+    matchLabels:
+      karo.dev/team: sample-team
+  routing:
+    mode: capability
+  messaging:
+    mailboxPattern: "{team}-{agentSpec}-mailbox"

@@ -11,6 +11,7 @@ import (
 	"github.com/joe2far/karo/internal/dag"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -223,32 +224,44 @@ func (h *ToolHandler) ackMessage(ctx context.Context, args json.RawMessage) (jso
 		return nil, err
 	}
 
-	var mailbox karov1alpha1.AgentMailbox
-	if err := h.client.Get(ctx, types.NamespacedName{
-		Namespace: h.namespace,
-		Name:      h.mailbox,
-	}, &mailbox); err != nil {
-		return nil, err
-	}
-
-	filtered := make([]karov1alpha1.MailboxMessage, 0, len(mailbox.Status.PendingMessages))
-	found := false
-	for _, msg := range mailbox.Status.PendingMessages {
-		if msg.MessageID == params.MessageID {
-			found = true
-			mailbox.Status.TotalProcessed++
-			continue
+	// Re-fetch the mailbox inside the retry loop so a 409 Conflict from
+	// the operator's concurrent status write (e.g. Dispatcher appending a
+	// fresh message) replays cleanly instead of silently losing the ACK.
+	// Pattern mirrors dispatcher_controller.go:persistDispatchedTransitions.
+	notFound := false
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		notFound = false
+		var mailbox karov1alpha1.AgentMailbox
+		if err := h.client.Get(ctx, types.NamespacedName{
+			Namespace: h.namespace,
+			Name:      h.mailbox,
+		}, &mailbox); err != nil {
+			return err
 		}
-		filtered = append(filtered, msg)
-	}
-	if !found {
-		return nil, fmt.Errorf("message %s not found", params.MessageID)
-	}
 
-	mailbox.Status.PendingMessages = filtered
-	mailbox.Status.PendingCount = int32(len(filtered))
-	if err := h.client.Status().Update(ctx, &mailbox); err != nil {
+		filtered := make([]karov1alpha1.MailboxMessage, 0, len(mailbox.Status.PendingMessages))
+		found := false
+		for _, msg := range mailbox.Status.PendingMessages {
+			if msg.MessageID == params.MessageID {
+				found = true
+				continue
+			}
+			filtered = append(filtered, msg)
+		}
+		if !found {
+			notFound = true
+			return nil
+		}
+
+		mailbox.Status.PendingMessages = filtered
+		mailbox.Status.PendingCount = int32(len(filtered))
+		mailbox.Status.TotalProcessed++
+		return h.client.Status().Update(ctx, &mailbox)
+	}); err != nil {
 		return nil, err
+	}
+	if notFound {
+		return nil, fmt.Errorf("message %s not found", params.MessageID)
 	}
 
 	return json.Marshal(map[string]interface{}{"acknowledged": true})
@@ -265,54 +278,63 @@ func (h *ToolHandler) completeTask(ctx context.Context, args json.RawMessage) (j
 		return nil, err
 	}
 
-	var tg karov1alpha1.TaskGraph
-	if err := h.client.Get(ctx, types.NamespacedName{
-		Namespace: h.namespace,
-		Name:      params.TaskGraphName,
-	}, &tg); err != nil {
-		return nil, err
-	}
-
-	ts, exists := tg.Status.TaskStatuses[params.TaskID]
-	if !exists {
-		return nil, fmt.Errorf("task %s not found in TaskGraph %s", params.TaskID, params.TaskGraphName)
-	}
-
-	// Validate task is in a completable phase.
-	switch ts.Phase {
-	case karov1alpha1.TaskPhaseInProgress, karov1alpha1.TaskPhaseDispatched, karov1alpha1.TaskPhaseOpen:
-		// Valid phases for completion.
-	default:
-		return nil, fmt.Errorf("task %s is in phase %s, cannot complete", params.TaskID, ts.Phase)
-	}
-
-	ts.ResultArtifactRef = params.ResultArtifactRef
-
-	// Check if task has eval gate
-	var hasEvalGate bool
-	for _, task := range tg.Spec.Tasks {
-		if task.ID == params.TaskID && task.EvalGate != nil {
-			hasEvalGate = true
-			break
+	// Surface state-machine errors immediately (so the agent gets a clear
+	// "task not found" vs "wrong phase" message instead of those being
+	// hidden inside the RetryOnConflict closure).
+	var stateErr error
+	var newPhase karov1alpha1.TaskPhase
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		stateErr = nil
+		var tg karov1alpha1.TaskGraph
+		if err := h.client.Get(ctx, types.NamespacedName{
+			Namespace: h.namespace,
+			Name:      params.TaskGraphName,
+		}, &tg); err != nil {
+			return err
 		}
-	}
 
-	if hasEvalGate {
-		ts.Phase = karov1alpha1.TaskPhaseEvalPending
-	} else {
-		ts.Phase = karov1alpha1.TaskPhaseClosed
-		now := metav1.Now()
-		ts.CompletedAt = &now
-	}
-	tg.Status.TaskStatuses[params.TaskID] = ts
+		ts, exists := tg.Status.TaskStatuses[params.TaskID]
+		if !exists {
+			stateErr = fmt.Errorf("task %s not found in TaskGraph %s", params.TaskID, params.TaskGraphName)
+			return nil
+		}
+		switch ts.Phase {
+		case karov1alpha1.TaskPhaseInProgress, karov1alpha1.TaskPhaseDispatched, karov1alpha1.TaskPhaseOpen:
+			// Valid phases for completion.
+		default:
+			stateErr = fmt.Errorf("task %s is in phase %s, cannot complete", params.TaskID, ts.Phase)
+			return nil
+		}
 
-	if err := h.client.Status().Update(ctx, &tg); err != nil {
+		ts.ResultArtifactRef = params.ResultArtifactRef
+
+		var hasEvalGate bool
+		for _, task := range tg.Spec.Tasks {
+			if task.ID == params.TaskID && task.EvalGate != nil {
+				hasEvalGate = true
+				break
+			}
+		}
+		if hasEvalGate {
+			ts.Phase = karov1alpha1.TaskPhaseEvalPending
+		} else {
+			ts.Phase = karov1alpha1.TaskPhaseClosed
+			now := metav1.Now()
+			ts.CompletedAt = &now
+		}
+		tg.Status.TaskStatuses[params.TaskID] = ts
+		newPhase = ts.Phase
+		return h.client.Status().Update(ctx, &tg)
+	}); err != nil {
 		return nil, err
+	}
+	if stateErr != nil {
+		return nil, stateErr
 	}
 
 	return json.Marshal(map[string]interface{}{
 		"accepted": true,
-		"newPhase": string(ts.Phase),
+		"newPhase": string(newPhase),
 		"message":  "Task completion submitted",
 	})
 }
@@ -327,27 +349,34 @@ func (h *ToolHandler) failTask(ctx context.Context, args json.RawMessage) (json.
 		return nil, err
 	}
 
-	var tg karov1alpha1.TaskGraph
-	if err := h.client.Get(ctx, types.NamespacedName{
-		Namespace: h.namespace,
-		Name:      params.TaskGraphName,
-	}, &tg); err != nil {
+	var stateErr error
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		stateErr = nil
+		var tg karov1alpha1.TaskGraph
+		if err := h.client.Get(ctx, types.NamespacedName{
+			Namespace: h.namespace,
+			Name:      params.TaskGraphName,
+		}, &tg); err != nil {
+			return err
+		}
+
+		ts, exists := tg.Status.TaskStatuses[params.TaskID]
+		if !exists {
+			stateErr = fmt.Errorf("task %s not found", params.TaskID)
+			return nil
+		}
+
+		ts.Phase = karov1alpha1.TaskPhaseFailed
+		ts.FailureNotes = params.Reason
+		now := metav1.Now()
+		ts.CompletedAt = &now
+		tg.Status.TaskStatuses[params.TaskID] = ts
+		return h.client.Status().Update(ctx, &tg)
+	}); err != nil {
 		return nil, err
 	}
-
-	ts, exists := tg.Status.TaskStatuses[params.TaskID]
-	if !exists {
-		return nil, fmt.Errorf("task %s not found", params.TaskID)
-	}
-
-	ts.Phase = karov1alpha1.TaskPhaseFailed
-	ts.FailureNotes = params.Reason
-	now := metav1.Now()
-	ts.CompletedAt = &now
-	tg.Status.TaskStatuses[params.TaskID] = ts
-
-	if err := h.client.Status().Update(ctx, &tg); err != nil {
-		return nil, err
+	if stateErr != nil {
+		return nil, stateErr
 	}
 
 	return json.Marshal(map[string]interface{}{"accepted": true})
@@ -371,44 +400,60 @@ func (h *ToolHandler) addTask(ctx context.Context, args json.RawMessage) (json.R
 		return nil, err
 	}
 
-	var tg karov1alpha1.TaskGraph
-	if err := h.client.Get(ctx, types.NamespacedName{
-		Namespace: h.namespace,
-		Name:      params.TaskGraphName,
-	}, &tg); err != nil {
-		return nil, err
-	}
-
-	if !tg.Spec.DispatchPolicy.AllowAgentMutation {
-		return nil, fmt.Errorf("TaskGraph %s does not allow agent mutation", params.TaskGraphName)
-	}
-
-	// Validate task ID uniqueness.
-	for _, existing := range tg.Spec.Tasks {
-		if existing.ID == params.Task.ID {
-			return nil, fmt.Errorf("task ID %q already exists in TaskGraph %s", params.Task.ID, params.TaskGraphName)
+	var stateErr error
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		stateErr = nil
+		var tg karov1alpha1.TaskGraph
+		if err := h.client.Get(ctx, types.NamespacedName{
+			Namespace: h.namespace,
+			Name:      params.TaskGraphName,
+		}, &tg); err != nil {
+			return err
 		}
-	}
 
-	newTask := karov1alpha1.Task{
-		ID:                 params.Task.ID,
-		Title:              params.Task.Title,
-		Type:               karov1alpha1.TaskType(params.Task.Type),
-		Description:        params.Task.Description,
-		Deps:               params.Task.Deps,
-		Priority:           karov1alpha1.TaskPriority(params.Task.Priority),
-		AddedBy:            h.agentSpec,
-		AddedAt:            metav1.Now(),
-		TimeoutMinutes:     params.Task.TimeoutMinutes,
-		AcceptanceCriteria: params.Task.AcceptanceCriteria,
-	}
+		if !tg.Spec.DispatchPolicy.AllowAgentMutation {
+			stateErr = fmt.Errorf("TaskGraph %s does not allow agent mutation", params.TaskGraphName)
+			return nil
+		}
 
-	tg.Spec.Tasks = append(tg.Spec.Tasks, newTask)
-	if err := dag.ValidateNoCycles(tg.Spec.Tasks); err != nil {
-		return nil, fmt.Errorf("rejected: adding task %q would create a cycle: %w", params.Task.ID, err)
-	}
-	if err := h.client.Update(ctx, &tg); err != nil {
+		// Validate task ID uniqueness against the latest spec, not the
+		// snapshot we read at the top of the call -- a concurrent
+		// karo_add_task from a sibling agent may have just added the same
+		// ID since we last looked.
+		for _, existing := range tg.Spec.Tasks {
+			if existing.ID == params.Task.ID {
+				stateErr = fmt.Errorf("task ID %q already exists in TaskGraph %s", params.Task.ID, params.TaskGraphName)
+				return nil
+			}
+		}
+
+		newTask := karov1alpha1.Task{
+			ID:                 params.Task.ID,
+			Title:              params.Task.Title,
+			Type:               karov1alpha1.TaskType(params.Task.Type),
+			Description:        params.Task.Description,
+			Deps:               params.Task.Deps,
+			Priority:           karov1alpha1.TaskPriority(params.Task.Priority),
+			AddedBy:            h.agentSpec,
+			AddedAt:            metav1.Now(),
+			TimeoutMinutes:     params.Task.TimeoutMinutes,
+			AcceptanceCriteria: params.Task.AcceptanceCriteria,
+		}
+
+		tg.Spec.Tasks = append(tg.Spec.Tasks, newTask)
+		// Cycle validation runs against the *post-append* slice so an
+		// inter-agent race that closes a cycle is caught here, not in
+		// production. (See dag.ValidateNoCycles tests.)
+		if err := dag.ValidateNoCycles(tg.Spec.Tasks); err != nil {
+			stateErr = fmt.Errorf("rejected: adding task %q would create a cycle: %w", params.Task.ID, err)
+			return nil
+		}
+		return h.client.Update(ctx, &tg)
+	}); err != nil {
 		return nil, err
+	}
+	if stateErr != nil {
+		return nil, stateErr
 	}
 
 	return json.Marshal(map[string]interface{}{
@@ -496,7 +541,10 @@ func (h *ToolHandler) storeMemory(ctx context.Context, args json.RawMessage) (js
 		})
 	}
 
-	// Store memory entry as an annotation on the MemoryStore CRD.
+	// Store memory entry as an annotation on the MemoryStore CRD. The
+	// spec-level write is retried on conflict so a concurrent
+	// MemoryStore controller pass (e.g. setting Phase=Ready) doesn't
+	// race with the annotation insertion.
 	memoryID := fmt.Sprintf("mem-%d", time.Now().UnixNano())
 	entry := map[string]interface{}{
 		"id":        memoryID,
@@ -510,26 +558,36 @@ func (h *ToolHandler) storeMemory(ctx context.Context, args json.RawMessage) (js
 	if err != nil {
 		return nil, err
 	}
-
-	// Store in annotations keyed by memory ID.
-	if memoryStore.Annotations == nil {
-		memoryStore.Annotations = make(map[string]string)
-	}
 	annotationKey := fmt.Sprintf("karo.dev/memory-%s", memoryID)
-	memoryStore.Annotations[annotationKey] = string(entryBytes)
 
-	if err := h.client.Update(ctx, memoryStore); err != nil {
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var fresh karov1alpha1.MemoryStore
+		if err := h.client.Get(ctx, types.NamespacedName{Namespace: memoryStore.Namespace, Name: memoryStore.Name}, &fresh); err != nil {
+			return err
+		}
+		if fresh.Annotations == nil {
+			fresh.Annotations = make(map[string]string)
+		}
+		fresh.Annotations[annotationKey] = string(entryBytes)
+		return h.client.Update(ctx, &fresh)
+	}); err != nil {
 		return nil, fmt.Errorf("failed to store memory: %w", err)
 	}
 
-	// Update the memory count in status.
-	memoryStore.Status.MemoryCount++
-	now := metav1.Now()
-	memoryStore.Status.LastSyncedAt = &now
-	if err := h.client.Status().Update(ctx, memoryStore); err != nil {
-		// Non-fatal: the memory was stored, status update is best-effort.
-		_ = err
-	}
+	// Update the memory count in status. Refetch + retry on conflict so
+	// the count stays consistent under concurrent stores from sibling
+	// agents. The status update is best-effort -- if it fails after all
+	// retries, the memory is still stored.
+	_ = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var fresh karov1alpha1.MemoryStore
+		if err := h.client.Get(ctx, types.NamespacedName{Namespace: memoryStore.Namespace, Name: memoryStore.Name}, &fresh); err != nil {
+			return err
+		}
+		fresh.Status.MemoryCount++
+		now := metav1.Now()
+		fresh.Status.LastSyncedAt = &now
+		return h.client.Status().Update(ctx, &fresh)
+	})
 
 	return json.Marshal(map[string]interface{}{
 		"memoryId":    memoryID,
@@ -625,31 +683,36 @@ func (h *ToolHandler) reportStatus(ctx context.Context, args json.RawMessage) (j
 		return nil, err
 	}
 
-	var instance karov1alpha1.AgentInstance
-	if err := h.client.Get(ctx, types.NamespacedName{
-		Namespace: h.namespace,
-		Name:      h.agentInst,
-	}, &instance); err != nil {
+	var phase karov1alpha1.AgentInstancePhase
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var instance karov1alpha1.AgentInstance
+		if err := h.client.Get(ctx, types.NamespacedName{
+			Namespace: h.namespace,
+			Name:      h.agentInst,
+		}, &instance); err != nil {
+			return err
+		}
+
+		instance.Status.ContextTokensUsed = params.ContextTokensUsed
+		now := metav1.Now()
+		instance.Status.LastActiveAt = &now
+
+		// Map reported status to AgentInstance phase.
+		switch params.Status {
+		case "active":
+			instance.Status.Phase = karov1alpha1.AgentInstancePhaseRunning
+		case "idle":
+			instance.Status.Phase = karov1alpha1.AgentInstancePhaseIdle
+		case "checkpoint-requested":
+			instance.Status.Phase = karov1alpha1.AgentInstancePhaseHibernated
+		}
+		phase = instance.Status.Phase
+		return h.client.Status().Update(ctx, &instance)
+	}); err != nil {
 		return nil, err
 	}
-
-	instance.Status.ContextTokensUsed = params.ContextTokensUsed
-	now := metav1.Now()
-	instance.Status.LastActiveAt = &now
-
-	// Map reported status to AgentInstance phase.
-	switch params.Status {
-	case "active":
-		instance.Status.Phase = karov1alpha1.AgentInstancePhaseRunning
-	case "idle":
-		instance.Status.Phase = karov1alpha1.AgentInstancePhaseIdle
-	case "checkpoint-requested":
-		instance.Status.Phase = karov1alpha1.AgentInstancePhaseHibernated
-	}
-
-	if err := h.client.Status().Update(ctx, &instance); err != nil {
-		return nil, err
-	}
+	instance := karov1alpha1.AgentInstance{}
+	instance.Status.Phase = phase
 
 	return json.Marshal(map[string]interface{}{
 		"accepted": true,

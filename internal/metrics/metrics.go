@@ -171,6 +171,75 @@ var (
 		},
 		[]string{"kind"},
 	)
+
+	// TaskGraphTasksTotal -- snapshot count of tasks within a TaskGraph
+	// by phase. Reset by the TaskGraph controller on each reconcile of a
+	// graph. Drives the "tasks by phase" pie panel in the Grafana
+	// dashboard.
+	TaskGraphTasksTotal = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Name: "karo_taskgraph_tasks_total",
+			Help: "Current count of tasks within a TaskGraph, broken down by phase.",
+		},
+		[]string{"namespace", "taskgraph", "phase"},
+	)
+
+	// TaskGraphCompletionPercent -- gauge of per-graph completion (0-100).
+	// Mirrors status.completionPercent. Surfaces "how far through is this
+	// graph" in the dashboard's top-line gauge.
+	TaskGraphCompletionPercent = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Name: "karo_taskgraph_completion_percent",
+			Help: "Per-TaskGraph completion percentage (0-100), from status.completionPercent.",
+		},
+		[]string{"namespace", "taskgraph"},
+	)
+
+	// TaskDurationSeconds -- histogram of task wallclock duration from
+	// transition-to-InProgress through transition-to-Closed/Failed. Used
+	// by the dashboard's per-task-type latency panel.
+	// Buckets cover sub-second through ~hour latencies; agent tasks
+	// typically span seconds to minutes.
+	TaskDurationSeconds = prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Name:    "karo_task_duration_seconds",
+			Help:    "Wallclock duration of a task from InProgress -> terminal phase, seconds.",
+			Buckets: []float64{1, 5, 15, 60, 300, 900, 3600},
+		},
+		[]string{"namespace", "task_type"},
+	)
+
+	// DispatchLatencySeconds -- histogram of the time between a task
+	// becoming Ready (deps satisfied) and the Dispatcher writing the
+	// mailbox message that delivers it. Drives the dashboard's
+	// dispatch-tail-latency panel.
+	DispatchLatencySeconds = prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Name:    "karo_dispatch_latency_seconds",
+			Help:    "Time from task becoming Ready to mailbox delivery, seconds.",
+			Buckets: []float64{0.05, 0.1, 0.5, 1, 5, 15, 60},
+		},
+		[]string{"namespace"},
+	)
+
+	// ModelLatencySeconds -- histogram of model API call latency, keyed
+	// by ModelConfig. Emitted by the agent-runtime-mcp sidecar when
+	// recording status / tool calls (the operator never makes the model
+	// call itself; instrumentation lives in the sidecar). Drives the
+	// dashboard's p95-model-latency-by-config panel.
+	//
+	// NOTE: this metric is registered so the dashboard panel doesn't show
+	// "No data", but no incrementer currently exists in the codebase --
+	// the sidecar would need to wrap the harness's HTTP client. Tracked
+	// in review/pass2/04-verdict.md.
+	ModelLatencySeconds = prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Name:    "karo_model_latency_seconds",
+			Help:    "Latency of model API calls, seconds (sidecar-instrumented).",
+			Buckets: []float64{0.1, 0.5, 1, 2, 5, 10, 30, 60},
+		},
+		[]string{"namespace", "model_config"},
+	)
 )
 
 func init() {
@@ -191,5 +260,10 @@ func init() {
 		ChannelApprovalDurationSeconds,
 		ReconcileTotal,
 		ReconcileErrorTotal,
+		TaskGraphTasksTotal,
+		TaskGraphCompletionPercent,
+		TaskDurationSeconds,
+		DispatchLatencySeconds,
+		ModelLatencySeconds,
 	)
 }

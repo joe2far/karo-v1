@@ -1,0 +1,18 @@
+apiVersion: karo.dev/v1alpha1
+kind: TeamBinding
+metadata:
+  name: sample-team-gke
+spec:
+  teamRef:
+    name: sample-team
+  bindings:
+    models:
+      - name: main
+        modelConfigRef:
+          name: main
+    sandboxes:
+      - name: default
+        sandboxClassRef:
+          name: default
+    # See bindings/eks/02-teambinding.yaml for an annotated example of
+    # adding credentials / channels.

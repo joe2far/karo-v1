@@ -1,9 +1,10 @@
 {{- if .Values.installCRDs }}
+---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.16.5
+    controller-gen.kubebuilder.io/version: v0.15.0
   name: modelconfigs.karo.dev
 spec:
   group: karo.dev
@@ -61,7 +62,9 @@ spec:
                       This field is effectively required, but due to backwards compatibility is
                       allowed to be empty. Instances of this type with an empty value here are
                       almost certainly wrong.
+                      TODO: Add other useful fields. apiVersion, kind, uid?
                       More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                      TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
                     type: string
                   optional:
                     description: Specify whether the Secret or its key must be defined
@@ -75,8 +78,10 @@ spec:
                   endpointOverride:
                     type: string
                   irsaRoleArn:
+                    minLength: 1
                     type: string
                   region:
+                    minLength: 1
                     type: string
                 required:
                 - irsaRoleArn
@@ -84,12 +89,37 @@ spec:
                 type: object
               endpoint:
                 type: string
+              gatewayRef:
+                description: |-
+                  GatewayRef points at a native Gateway API resource
+                  (gateway.networking.k8s.io/v1 Gateway) running the agentgateway.dev
+                  data plane. When set, the ModelConfig controller renders an
+                  `AgentgatewayBackend` (agentgateway.dev/v1alpha1) plus an `HTTPRoute`
+                  attaching this ModelConfig's provider config to that Gateway. Agents
+                  consuming this ModelConfig dial the gateway endpoint (published in
+                  status.resolvedEndpoint) instead of the provider directly.
+                properties:
+                  name:
+                    default: ""
+                    description: |-
+                      Name of the referent.
+                      This field is effectively required, but due to backwards compatibility is
+                      allowed to be empty. Instances of this type with an empty value here are
+                      almost certainly wrong.
+                      TODO: Add other useful fields. apiVersion, kind, uid?
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                      TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
               name:
+                minLength: 1
                 type: string
               parameters:
                 properties:
                   maxTokens:
                     format: int32
+                    minimum: 1
                     type: integer
                   temperature:
                     type: number
@@ -97,18 +127,54 @@ spec:
                     type: number
                 type: object
               provider:
+                minLength: 1
                 type: string
               rateLimit:
                 properties:
                   requestsPerMinute:
                     format: int32
+                    minimum: 0
                     type: integer
                   tokensPerDay:
                     format: int64
+                    minimum: 0
                     type: integer
                   tokensPerMinute:
                     format: int64
+                    minimum: 0
                     type: integer
+                type: object
+              stub:
+                description: |-
+                  StubConfig configures a local-development-only model provider that
+                  returns canned responses without making any external API call. Required
+                  for `karo dev up` to work without real cloud credentials. Gated off in
+                  production via the `karo.dev/disable-stub-provider: "true"` namespace
+                  annotation -- the ModelConfig controller refuses to reach Ready phase
+                  for a stub provider in such a namespace.
+                properties:
+                  defaultResponse:
+                    description: |-
+                      DefaultResponse is returned when no Responses key matches the
+                      dispatched task type. Defaults to a stable placeholder if unset.
+                    type: string
+                  latencyMs:
+                    description: |-
+                      LatencyMs simulates model latency so eval gates / timeouts can be
+                      exercised offline. Bounded to [0, 60000].
+                    format: int32
+                    maximum: 60000
+                    minimum: 0
+                    type: integer
+                  responses:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      Responses maps a task type (e.g. "impl", "review") to the literal
+                      string the stub provider returns when that task type is dispatched.
+                      Keys are matched against TaskAssignedPayload.TaskType. Unmatched
+                      types fall through to DefaultResponse.
+                    type: object
                 type: object
               vertex:
                 properties:
@@ -117,8 +183,10 @@ spec:
                   gcpServiceAccount:
                     type: string
                   location:
+                    minLength: 1
                     type: string
                   project:
+                    minLength: 1
                     type: string
                 required:
                 - gcpServiceAccount
@@ -129,12 +197,31 @@ spec:
             - name
             - provider
             type: object
+            x-kubernetes-validations:
+            - message: 'provider must be one of: anthropic, openai, bedrock (aws-bedrock),
+                vertex (google-vertex), ollama, stub'
+              rule: self.provider in ['anthropic','openai','bedrock','aws-bedrock','vertex','google-vertex','ollama','stub']
+            - message: bedrock config is required when provider is bedrock
+              rule: '!(self.provider in [''bedrock'',''aws-bedrock'']) || has(self.bedrock)'
+            - message: vertex config is required when provider is vertex
+              rule: '!(self.provider in [''vertex'',''google-vertex'']) || has(self.vertex)'
+            - message: apiKeySecret is required for anthropic and openai providers
+              rule: (self.provider in ['bedrock','aws-bedrock','vertex','google-vertex','ollama','stub'])
+                || has(self.apiKeySecret)
           status:
             properties:
               conditions:
                 items:
-                  description: Condition contains details for one aspect of the current
-                    state of this API Resource.
+                  description: "Condition contains details for one aspect of the current
+                    state of this API Resource.\n---\nThis struct is intended for
+                    direct use as an array at the field path .status.conditions.  For
+                    example,\n\n\n\ttype FooStatus struct{\n\t    // Represents the
+                    observations of a foo's current state.\n\t    // Known .status.conditions.type
+                    are: \"Available\", \"Progressing\", and \"Degraded\"\n\t    //
+                    +patchMergeKey=type\n\t    // +patchStrategy=merge\n\t    // +listType=map\n\t
+                    \   // +listMapKey=type\n\t    Conditions []metav1.Condition `json:\"conditions,omitempty\"
+                    patchStrategy:\"merge\" patchMergeKey:\"type\" protobuf:\"bytes,1,rep,name=conditions\"`\n\n\n\t
+                    \   // other fields\n\t}"
                   properties:
                     lastTransitionTime:
                       description: |-
@@ -175,7 +262,12 @@ spec:
                       - Unknown
                       type: string
                     type:
-                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      description: |-
+                        type of condition in CamelCase or in foo.example.com/CamelCase.
+                        ---
+                        Many .condition.type values are consistent across resources like Available, but because arbitrary conditions can be
+                        useful (see .node.status.conditions), the ability to deconflict is important.
+                        The regex it matches is (dns1123SubdomainFmt/)?(qualifiedNameFmt)
                       maxLength: 316
                       pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
                       type: string

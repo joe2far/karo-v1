@@ -77,6 +77,12 @@ spec:
                     minimum: 1
                     type: integer
                   type:
+                    description: |-
+                      Delivery type. Spec doc names polling | webhook | env-inject and code
+                      historically used pull | push; both spellings are accepted here so
+                      existing manifests keep applying. The runtime treats polling/pull
+                      equivalently; webhook is reserved for future use; env-inject is
+                      noted as deferred.
                     enum:
                     - pull
                     - push

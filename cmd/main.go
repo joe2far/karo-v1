@@ -233,7 +233,19 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "TeamBinding")
 		os.Exit(1)
 	}
-	gatewayManager := channel.NewGatewayManager(mgr.GetClient())
+	// Channel gateway Deployment is gated behind KARO_ENABLE_CHANNEL_GATEWAY
+	// because the karo-channel-gateway image is not shipped in v0.4.0-alpha
+	// (no Dockerfile, no CI build). Without an image, creating the
+	// Deployment just produces an ImagePullBackOff that does nothing --
+	// the approval-verdict flow (H9) works via the karo.dev/approval-<task>
+	// annotation contract without needing the gateway pod at all. Operators
+	// who supply their own karo-channel-gateway image can flip this on by
+	// setting KARO_ENABLE_CHANNEL_GATEWAY=1 (and stamping a working
+	// KARO_CHANNEL_GATEWAY_IMAGE).
+	var gatewayManager *channel.GatewayManager
+	if os.Getenv("KARO_ENABLE_CHANNEL_GATEWAY") == "1" {
+		gatewayManager = channel.NewGatewayManager(mgr.GetClient())
+	}
 
 	if err = (&controller.AgentChannelReconciler{
 		Client:         mgr.GetClient(),

@@ -1,9 +1,10 @@
 {{- if .Values.installCRDs }}
+---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.16.5
+    controller-gen.kubebuilder.io/version: v0.15.0
   name: taskgraphs.karo.dev
 spec:
   group: karo.dev
@@ -59,19 +60,27 @@ spec:
                     type: boolean
                   defaultTimeoutMinutes:
                     format: int32
+                    minimum: 1
                     type: integer
                   maxConcurrent:
                     format: int32
+                    minimum: 0
                     type: integer
                   retryPolicy:
                     properties:
                       backoffSeconds:
                         format: int32
+                        minimum: 0
                         type: integer
                       maxRetries:
                         format: int32
+                        minimum: 0
                         type: integer
                       onExhaustion:
+                        enum:
+                        - EscalateToHuman
+                        - Fail
+                        - Reopen
                         type: string
                     required:
                     - backoffSeconds
@@ -95,7 +104,9 @@ spec:
                       This field is effectively required, but due to backwards compatibility is
                       allowed to be empty. Instances of this type with an empty value here are
                       almost certainly wrong.
+                      TODO: Add other useful fields. apiVersion, kind, uid?
                       More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                      TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
                     type: string
                 type: object
                 x-kubernetes-map-type: atomic
@@ -111,7 +122,9 @@ spec:
                       This field is effectively required, but due to backwards compatibility is
                       allowed to be empty. Instances of this type with an empty value here are
                       almost certainly wrong.
+                      TODO: Add other useful fields. apiVersion, kind, uid?
                       More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                      TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
                     type: string
                 type: object
                 x-kubernetes-map-type: atomic
@@ -147,22 +160,39 @@ spec:
                                 This field is effectively required, but due to backwards compatibility is
                                 allowed to be empty. Instances of this type with an empty value here are
                                 almost certainly wrong.
+                                TODO: Add other useful fields. apiVersion, kind, uid?
                                 More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
                               type: string
                           type: object
                           x-kubernetes-map-type: atomic
                         minPassRate:
+                          maximum: 1
+                          minimum: 0
                           type: number
                         onFail:
+                          enum:
+                          - Reopen
+                          - Escalate
                           type: string
                       required:
                       - evalSuiteRef
                       - minPassRate
                       - onFail
                       type: object
+                      x-kubernetes-validations:
+                      - message: minPassRate must be between 0.0 and 1.0
+                        rule: self.minPassRate >= 0.0 && self.minPassRate <= 1.0
                     id:
+                      maxLength: 253
+                      minLength: 1
+                      pattern: ^[a-z0-9]([a-z0-9\-]*[a-z0-9])?$
                       type: string
                     priority:
+                      enum:
+                      - High
+                      - Medium
+                      - Low
                       type: string
                     sandboxClassOverride:
                       description: |-
@@ -176,16 +206,27 @@ spec:
                             This field is effectively required, but due to backwards compatibility is
                             allowed to be empty. Instances of this type with an empty value here are
                             almost certainly wrong.
+                            TODO: Add other useful fields. apiVersion, kind, uid?
                             More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                            TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
                           type: string
                       type: object
                       x-kubernetes-map-type: atomic
                     timeoutMinutes:
                       format: int32
+                      minimum: 1
                       type: integer
                     title:
+                      minLength: 1
                       type: string
                     type:
+                      enum:
+                      - design
+                      - impl
+                      - eval
+                      - review
+                      - infra
+                      - approval
                       type: string
                   required:
                   - addedAt
@@ -196,6 +237,10 @@ spec:
                   - title
                   - type
                   type: object
+                  x-kubernetes-validations:
+                  - message: task cannot depend on itself
+                    rule: '!self.deps.exists(d, d == self.id)'
+                minItems: 1
                 type: array
             required:
             - dispatchPolicy
@@ -217,8 +262,16 @@ spec:
                 type: integer
               conditions:
                 items:
-                  description: Condition contains details for one aspect of the current
-                    state of this API Resource.
+                  description: "Condition contains details for one aspect of the current
+                    state of this API Resource.\n---\nThis struct is intended for
+                    direct use as an array at the field path .status.conditions.  For
+                    example,\n\n\n\ttype FooStatus struct{\n\t    // Represents the
+                    observations of a foo's current state.\n\t    // Known .status.conditions.type
+                    are: \"Available\", \"Progressing\", and \"Degraded\"\n\t    //
+                    +patchMergeKey=type\n\t    // +patchStrategy=merge\n\t    // +listType=map\n\t
+                    \   // +listMapKey=type\n\t    Conditions []metav1.Condition `json:\"conditions,omitempty\"
+                    patchStrategy:\"merge\" patchMergeKey:\"type\" protobuf:\"bytes,1,rep,name=conditions\"`\n\n\n\t
+                    \   // other fields\n\t}"
                   properties:
                     lastTransitionTime:
                       description: |-
@@ -259,7 +312,12 @@ spec:
                       - Unknown
                       type: string
                     type:
-                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      description: |-
+                        type of condition in CamelCase or in foo.example.com/CamelCase.
+                        ---
+                        Many .condition.type values are consistent across resources like Available, but because arbitrary conditions can be
+                        useful (see .node.status.conditions), the ability to deconflict is important.
+                        The regex it matches is (dns1123SubdomainFmt/)?(qualifiedNameFmt)
                       maxLength: 316
                       pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
                       type: string
@@ -294,6 +352,35 @@ spec:
               taskStatuses:
                 additionalProperties:
                   properties:
+                    approvalDecidedAt:
+                      description: |-
+                        ApprovalDecidedAt is the timestamp the verdict was recorded. Used
+                        by the timeout path to distinguish "decided now" from "decided
+                        before the timeout fired".
+                      format: date-time
+                      type: string
+                    approvalDecidedBy:
+                      description: |-
+                        ApprovalDecidedBy is a free-text identifier of who approved -- a
+                        Slack user, an "kubectl-annotated" sentinel, or a service account.
+                      type: string
+                    approvalNotes:
+                      description: |-
+                        ApprovalNotes is the reviewer's free-text explanation. Surfaced
+                        into FailureNotes on reject.
+                      type: string
+                    approvalVerdict:
+                      description: |-
+                        ApprovalVerdict resolves an AwaitingApproval task. The AgentChannel
+                        reconciler reads this field (or the TaskGraph annotation
+                        karo.dev/approval-<taskID>) to transition the task:
+                          approve -> Closed (the task counts as successfully completed)
+                          reject  -> Failed (failureNotes set from ApprovalNotes)
+                        Empty means no verdict has arrived yet -- still AwaitingApproval.
+                      enum:
+                      - approve
+                      - reject
+                      type: string
                     assignedAt:
                       format: date-time
                       type: string
@@ -310,6 +397,8 @@ spec:
                         failureNotes:
                           type: string
                         passRate:
+                          maximum: 1
+                          minimum: 0
                           type: number
                         passed:
                           type: boolean
@@ -318,6 +407,20 @@ spec:
                       - passRate
                       - passed
                       type: object
+                    evalRunAttempts:
+                      description: |-
+                        EvalRunAttempts counts how many times the eval gate runner has tried
+                        (and possibly failed) to produce an EvalResult for this task. Bounded
+                        by the controller's evalGateMaxRunAttempts so a broken judge endpoint
+                        can't livelock the task in EvalPending forever.
+                      format: int32
+                      type: integer
+                    evalRunLastError:
+                      description: |-
+                        EvalRunLastError is the most recent eval runner error (empty when
+                        the latest attempt succeeded). Surfaced so users can diagnose without
+                        reading operator logs.
+                      type: string
                     failureNotes:
                       type: string
                     phase:

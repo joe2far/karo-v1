@@ -42,10 +42,12 @@ spec:
           env:
             - name: KARO_AGENT_RUNTIME_MCP_IMAGE
               value: "{{ .Values.images.agentRuntimeMCP }}"
+            {{- if .Values.channelGateway.enabled }}
+            - name: KARO_ENABLE_CHANNEL_GATEWAY
+              value: "1"
             - name: KARO_CHANNEL_GATEWAY_IMAGE
               value: "{{ .Values.images.channelGateway }}"
-            - name: KARO_LOOP_TRIGGER_IMAGE
-              value: "{{ .Values.images.loopTrigger }}"
+            {{- end }}
           ports:
             {{- if .Values.metrics.enabled }}
             - name: metrics
