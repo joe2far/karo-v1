@@ -284,6 +284,7 @@ See [`config/samples/`](config/samples/) for complete examples of all 14 CRDs, i
 │   ├── goose/             # Goose reference harness
 │   ├── claude-code/       # Claude Code reference harness
 │   ├── claw-code/         # Claw Code reference harness
+│   ├── copilot-cli/       # GitHub Copilot CLI reference harness
 │   └── open-code/         # OpenCode reference harness
 ├── charts/karo/           # Helm chart
 ├── config/
