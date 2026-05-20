@@ -1,0 +1,51 @@
+apiVersion: karo.dev/v1alpha1
+kind: Skill
+metadata:
+  name: claude-md-memory
+  namespace: karo-tutorial
+  labels:
+    karo.dev/skill-kind: memory
+spec:
+  displayName: "CLAUDE.md Memory & Session Discipline"
+  description: >-
+    Maps the MEMORY.md / ERRORS.md / session-end pattern from the
+    CLAUDE.md guide onto the agent-runtime sidecar's karo_store_memory
+    and karo_query_memory tools. Assumes the team's AgentTeam.spec.
+    sharedResources.memoryRef points at a MemoryStore whose
+    spec.categories includes "decisions" and "errors" (the two
+    well-known categories the runtime treats as MEMORY.md / ERRORS.md
+    surfaces).
+  kind: memory
+  prompt:
+    inline: |
+      MEMORY & SESSION DISCIPLINE (use the karo_store_memory /
+      karo_query_memory MCP tools, not files on disk):
+
+      - Decision log (MEMORY.md analogue). After any significant
+        decision, call karo_store_memory with category="decisions" and
+        a body of the form:
+          What was decided / Why / What was rejected and why.
+        At the start of each task, call karo_query_memory with
+        category="decisions" before proposing an approach. Never
+        contradict a logged decision without flagging it first.
+
+      - Failure log (ERRORS.md analogue). When an approach takes more
+        than 2 attempts to work, call karo_store_memory with
+        category="errors" and a body of the form:
+          What didn't work / What worked instead / Note for next time.
+        Before suggesting an approach to any task that looks similar
+        to one you have logged, call karo_query_memory with
+        category="errors" and check.
+
+      - Session-end summary. When the current task is the final task
+        in the TaskGraph (no downstream dependents and no open
+        siblings), end with a karo_store_memory call:
+          category="decisions"
+          body: Worked on / Completed / In progress / Decisions made /
+                Next session priorities.
+        This is the hook that gives the next session continuity --
+        skip it and the next agent starts blind.
+
+      - Permanent facts. The project's permanent facts and stack lock
+        are in the stack skill. They are always true. Flag any task
+        that conflicts with one before proceeding.

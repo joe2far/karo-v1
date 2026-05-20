@@ -20,6 +20,17 @@ type SkillSpec struct {
 	DisplayName string `json:"displayName,omitempty"`
 	// Description explains the skill's purpose. Optional.
 	Description string `json:"description,omitempty"`
+	// Kind classifies the skill so the Dispatcher can compose multiple
+	// team-level skills in a deterministic order ahead of any
+	// capability-specific skill. The order is:
+	// defaults -> stack -> behavior -> memory -> karpathy -> custom.
+	// Modelled on the CLAUDE.md categories ("defaults", "behavior",
+	// "memory + stack") so a team can ship a bundle that reads like a
+	// project-level CLAUDE.md without invoking any new CRDs.
+	//
+	// +kubebuilder:validation:Enum=defaults;behavior;memory;stack;karpathy;custom
+	// +kubebuilder:default=custom
+	Kind SkillKind `json:"kind,omitempty"`
 	// Prompt is the skill content: a single block of text the agent uses
 	// when this skill is in scope. Either inline or via a ConfigMap.
 	Prompt SystemPromptConfig `json:"prompt"`
@@ -31,6 +42,43 @@ type SkillSpec struct {
 	// exercise them. Treated as advisory in v1alpha1 -- a future
 	// EvalSuite generator may auto-build an EvalSuite from these cases.
 	EvalCases []SkillEvalCase `json:"evalCases,omitempty"`
+}
+
+// SkillKind classifies a Skill for composition ordering. Used by the
+// Dispatcher when an AgentTeam attaches multiple skills via
+// spec.skills[] -- the team-level bundle is composed in a fixed order so
+// per-agent capability skills always sit at the tail and can override
+// upstream guidance with concrete task framing.
+type SkillKind string
+
+const (
+	SkillKindDefaults SkillKind = "defaults"
+	SkillKindStack    SkillKind = "stack"
+	SkillKindBehavior SkillKind = "behavior"
+	SkillKindMemory   SkillKind = "memory"
+	SkillKindKarpathy SkillKind = "karpathy"
+	SkillKindCustom   SkillKind = "custom"
+)
+
+// skillKindOrder is the fixed composition order. Smaller = earlier in
+// the composed prompt. Unknown kinds sort as custom (the tail).
+var skillKindOrder = map[SkillKind]int{
+	SkillKindDefaults: 0,
+	SkillKindStack:    1,
+	SkillKindBehavior: 2,
+	SkillKindMemory:   3,
+	SkillKindKarpathy: 4,
+	SkillKindCustom:   5,
+}
+
+// SkillKindOrder returns the composition rank for a SkillKind. Unknown
+// or empty kinds rank as custom so handwritten skills without an
+// explicit kind still compose deterministically.
+func SkillKindOrder(k SkillKind) int {
+	if rank, ok := skillKindOrder[k]; ok {
+		return rank
+	}
+	return skillKindOrder[SkillKindCustom]
 }
 
 // SkillEvalCase is a single example input + expected assertions for the

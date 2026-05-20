@@ -314,6 +314,34 @@ spec:
                     type: object
                     x-kubernetes-map-type: atomic
                 type: object
+              skills:
+                description: |-
+                  Skills lists namespace-scoped Skill CRs that apply to every member
+                  of this team. The Dispatcher composes them by Skill.spec.kind
+                  (defaults -> stack -> behavior -> memory -> karpathy -> custom)
+                  and prepends the result ahead of any per-capability skill prompt
+                  before it lands in the mailbox message. This is the equivalent of
+                  a project-level CLAUDE.md applied to every agent in the team
+                  without duplicating prompts in each AgentSpec.
+                items:
+                  description: |-
+                    LocalObjectReference contains enough information to let you locate the
+                    referenced object inside the same namespace.
+                  properties:
+                    name:
+                      default: ""
+                      description: |-
+                        Name of the referent.
+                        This field is effectively required, but due to backwards compatibility is
+                        allowed to be empty. Instances of this type with an empty value here are
+                        almost certainly wrong.
+                        TODO: Add other useful fields. apiVersion, kind, uid?
+                        More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                        TODO: Drop `kubebuilder:default` when controller-gen doesn't need it https://github.com/kubernetes-sigs/kubebuilder/issues/3896.
+                      type: string
+                  type: object
+                  x-kubernetes-map-type: atomic
+                type: array
             required:
             - agents
             - dispatcherRef

@@ -51,24 +51,24 @@ func MailboxNameForDispatcher(d *karov1alpha1.Dispatcher, teamName, agentSpec st
 	return MailboxName(d.Spec.Messaging.MailboxPattern, teamName, agentSpec)
 }
 
-// findTeamNameForAgent returns the name of the first AgentTeam in `ns` whose
-// `spec.agents` references `agentSpec`. Empty string if none. Used by the
-// Dispatcher and AgentInstance reconcilers to resolve {team} in the
-// dispatcher's mailbox pattern when the agent is a team member.
-func findTeamNameForAgent(ctx context.Context, c client.Client, ns, agentSpec string) string {
+// findTeamForAgent returns the first AgentTeam in `ns` whose `spec.agents`
+// references `agentSpec`, or nil if none. Used by the Dispatcher and
+// AgentInstance reconcilers to resolve {team} in the mailbox pattern
+// and to read team-level skills when the agent is a team member.
+func findTeamForAgent(ctx context.Context, c client.Client, ns, agentSpec string) *karov1alpha1.AgentTeam {
 	var teams karov1alpha1.AgentTeamList
 	if err := c.List(ctx, &teams, client.InNamespace(ns)); err != nil {
-		return ""
+		return nil
 	}
 	for i := range teams.Items {
 		t := &teams.Items[i]
 		for _, m := range t.Spec.Agents {
 			if m.AgentSpecRef.Name == agentSpec {
-				return t.Name
+				return t
 			}
 		}
 	}
-	return ""
+	return nil
 }
 
 // FindMailboxForAgent returns the AgentMailbox bound to the given agentSpec

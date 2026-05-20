@@ -1,0 +1,47 @@
+apiVersion: karo.dev/v1alpha1
+kind: MemoryStore
+metadata:
+  name: team-memory
+  namespace: karo-tutorial
+spec:
+  backend:
+    type: inmemory
+  scope: team
+  retentionDays: 90
+  # The agent-runtime sidecar's karo_store_memory tool uses these
+  # category names as the MEMORY.md / ERRORS.md analogues the memory
+  # skill prompt instructs the agent to write to. Keep both present.
+  categories:
+    - decisions
+    - errors
+---
+apiVersion: karo.dev/v1alpha1
+kind: AgentTeam
+metadata:
+  name: claude-md-team
+  namespace: karo-tutorial
+spec:
+  description: >-
+    Sample team that attaches the CLAUDE.md-derived skill bundle to
+    every member. The Dispatcher composes Skills in this order:
+    defaults -> stack -> behavior -> memory -> karpathy, then prepends
+    that block ahead of each member's per-capability skill before
+    delivering the task to the agent's mailbox.
+  dispatcherRef:
+    name: claude-md-dispatcher
+  sharedResources:
+    memoryRef:
+      name: team-memory
+  agents:
+    - agentSpecRef:
+        name: reviewer-agent
+      role: reviewer
+  # The four CLAUDE.md skill kinds plus karpathy. The Dispatcher sorts
+  # by Skill.spec.kind regardless of list order here, but listing them
+  # in expected composition order makes the manifest self-documenting.
+  skills:
+    - name: claude-md-defaults
+    - name: claude-md-stack
+    - name: claude-md-behavior
+    - name: claude-md-memory
+    - name: karpathy-4

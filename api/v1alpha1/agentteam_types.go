@@ -19,6 +19,14 @@ type AgentTeamSpec struct {
 	// [github] }` and ship without any concrete ModelConfig / Secret;
 	// a TeamBinding in the same namespace then satisfies them.
 	Requires *TeamRequires `json:"requires,omitempty"`
+	// Skills lists namespace-scoped Skill CRs that apply to every member
+	// of this team. The Dispatcher composes them by Skill.spec.kind
+	// (defaults -> stack -> behavior -> memory -> karpathy -> custom)
+	// and prepends the result ahead of any per-capability skill prompt
+	// before it lands in the mailbox message. This is the equivalent of
+	// a project-level CLAUDE.md applied to every agent in the team
+	// without duplicating prompts in each AgentSpec.
+	Skills []corev1.LocalObjectReference `json:"skills,omitempty"`
 }
 
 type AgentTeamMember struct {

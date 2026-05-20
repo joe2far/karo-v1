@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -134,14 +136,23 @@ func (r *DispatcherReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				continue
 			}
 
-			skillPrompt := r.resolveSkillPrompt(ctx, &dispatcher, &agentSpec, task)
+			// Look up the team once so the skill composer (team-level
+			// skills prepend to the per-capability skill) and the mailbox
+			// name resolver ({team} token) share a single List call per
+			// dispatched task instead of paying twice.
+			team := findTeamForAgent(ctx, r.Client, dispatcher.Namespace, agentSpecName)
+			teamName := ""
+			if team != nil {
+				teamName = team.Name
+			}
+
+			skillPrompt := r.resolveSkillPrompt(ctx, &dispatcher, &agentSpec, team, task)
 
 			// Find the AgentMailbox for this agent. Resolve the name through
 			// the dispatcher's messaging.mailboxPattern so the AgentTeam
 			// reconciler (which uses the same helper) and the Dispatcher
 			// agree on naming. Falls back to "{agentSpec}-mailbox" when
 			// no pattern is configured.
-			teamName := findTeamNameForAgent(ctx, r.Client, dispatcher.Namespace, agentSpecName)
 			mailboxName := MailboxNameForDispatcher(&dispatcher, teamName, agentSpecName)
 			var mailbox karov1alpha1.AgentMailbox
 			mailboxKey := types.NamespacedName{Name: mailboxName, Namespace: dispatcher.Namespace}
@@ -462,13 +473,33 @@ func (r *DispatcherReconciler) persistDispatchedTransitions(ctx context.Context,
 	})
 }
 
-// resolveSkillPrompt walks AgentSpec.spec.capabilities for the matched task
-// type and returns the inline skill prompt to inject into the mailbox
-// message. Precedence: inline SkillPrompt > SkillRef (resolves to the
-// referenced Skill's spec.prompt.inline). Returns "" when no capability
-// matches; the harness then concatenates only the AgentSpec's
-// systemPrompt.
-func (r *DispatcherReconciler) resolveSkillPrompt(ctx context.Context, dispatcher *karov1alpha1.Dispatcher, agentSpec *karov1alpha1.AgentSpec, task karov1alpha1.Task) string {
+// teamSkillSeparator joins composed Skill bodies. A blank-line-fenced
+// horizontal rule is deliberate: it survives Markdown rendering inside
+// agent harnesses that display the skill prompt verbatim, and gives the
+// model a clear cue that adjacent blocks were authored separately
+// (one bundle per kind).
+const teamSkillSeparator = "\n\n---\n\n"
+
+// resolveSkillPrompt builds the skill prompt for a task by composing
+// team-level skills (AgentTeam.spec.skills, sorted by Skill.spec.kind)
+// ahead of the per-capability skill on the matched AgentSpec.
+// Precedence inside a capability: inline SkillPrompt > SkillRef. The
+// team-level bundle always sits in front so per-task capability skills
+// can ground the model on the concrete work, with project-level
+// defaults / stack / behavior / memory rules already in scope.
+func (r *DispatcherReconciler) resolveSkillPrompt(ctx context.Context, dispatcher *karov1alpha1.Dispatcher, agentSpec *karov1alpha1.AgentSpec, team *karov1alpha1.AgentTeam, task karov1alpha1.Task) string {
+	parts := r.resolveTeamSkillBundle(ctx, dispatcher, team)
+	if cap := r.resolveCapabilitySkill(ctx, dispatcher, agentSpec, task); cap != "" {
+		parts = append(parts, cap)
+	}
+	return strings.Join(parts, teamSkillSeparator)
+}
+
+// resolveCapabilitySkill returns the per-capability skill prompt for the
+// matched task type. Same precedence the dispatcher has always used:
+// inline SkillPrompt wins over SkillRef. Missing SkillRef emits a
+// warning event and returns empty.
+func (r *DispatcherReconciler) resolveCapabilitySkill(ctx context.Context, dispatcher *karov1alpha1.Dispatcher, agentSpec *karov1alpha1.AgentSpec, task karov1alpha1.Task) string {
 	for _, cap := range agentSpec.Spec.Capabilities {
 		if cap.Name != string(task.Type) {
 			continue
@@ -489,6 +520,65 @@ func (r *DispatcherReconciler) resolveSkillPrompt(ctx context.Context, dispatche
 		return ""
 	}
 	return ""
+}
+
+// resolveTeamSkillBundle reads AgentTeam.spec.skills, resolves each
+// Skill in the dispatcher's namespace, and returns the inline prompts
+// in composition order (Skill.spec.kind: defaults -> stack -> behavior
+// -> memory -> karpathy -> custom). Missing skills emit a warning event
+// and are skipped so a typo doesn't take down dispatch -- the team's
+// per-capability skill still runs and the harness still gets a usable
+// prompt. Returns nil when team is nil or has no skills attached.
+func (r *DispatcherReconciler) resolveTeamSkillBundle(ctx context.Context, dispatcher *karov1alpha1.Dispatcher, team *karov1alpha1.AgentTeam) []string {
+	if team == nil || len(team.Spec.Skills) == 0 {
+		return nil
+	}
+	type resolved struct {
+		kind   karov1alpha1.SkillKind
+		body   string
+		source string
+	}
+	out := make([]resolved, 0, len(team.Spec.Skills))
+	for _, ref := range team.Spec.Skills {
+		if ref.Name == "" {
+			continue
+		}
+		var skill karov1alpha1.Skill
+		key := types.NamespacedName{Name: ref.Name, Namespace: dispatcher.Namespace}
+		if err := r.Get(ctx, key, &skill); err != nil {
+			r.Recorder.Eventf(dispatcher, corev1.EventTypeWarning, "TeamSkillNotFound",
+				"AgentTeam %s/%s.spec.skills points at missing Skill %s: %v", team.Namespace, team.Name, ref.Name, err)
+			continue
+		}
+		body := skill.Spec.Prompt.Inline
+		if body == "" {
+			// ConfigMap-backed prompts are resolved by a future webhook /
+			// the skill controller -- the dispatcher only sees inline
+			// today (the dispatcher does not have a ConfigMap reader on
+			// the hot path). Skip with a single Info event so the
+			// operator notices.
+			r.Recorder.Eventf(dispatcher, corev1.EventTypeNormal, "TeamSkillEmpty",
+				"AgentTeam %s/%s skill %s has no inline body (configMapRef resolution is not implemented for team skills yet)", team.Namespace, team.Name, ref.Name)
+			continue
+		}
+		out = append(out, resolved{kind: skill.Spec.Kind, body: body, source: ref.Name})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		ri := karov1alpha1.SkillKindOrder(out[i].kind)
+		rj := karov1alpha1.SkillKindOrder(out[j].kind)
+		if ri != rj {
+			return ri < rj
+		}
+		return out[i].source < out[j].source
+	})
+	parts := make([]string, 0, len(out))
+	for _, r := range out {
+		parts = append(parts, r.body)
+	}
+	return parts
 }
 
 // taskAssignmentMessageID is the deterministic dedup key for a task

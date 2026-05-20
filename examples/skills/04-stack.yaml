@@ -1,0 +1,39 @@
+apiVersion: karo.dev/v1alpha1
+kind: Skill
+metadata:
+  name: claude-md-stack
+  namespace: karo-tutorial
+  labels:
+    karo.dev/skill-kind: stack
+spec:
+  displayName: "Project Stack Lock"
+  description: >-
+    Template for the project's tech-stack lock. Copy this Skill into
+    your team's namespace and replace the [bracketed] values. The
+    Dispatcher composes it after defaults and before behaviour, so the
+    model sees the stack constraints before it sees the action rules
+    that depend on them.
+  kind: stack
+  prompt:
+    inline: |
+      PROJECT STACK (always use these; never suggest alternatives unless
+      explicitly asked):
+
+      - Language: [e.g. TypeScript]
+      - Framework: [e.g. Next.js 14]
+      - Package manager: [e.g. pnpm]
+      - Database: [e.g. PostgreSQL with Prisma]
+      - Testing: [e.g. Vitest]
+      - Styling: [e.g. Tailwind CSS]
+      - Deployment target: [e.g. Vercel + Supabase]
+
+      PERMANENT FACTS for this project (always true; apply to every
+      session without exception):
+      - [permanent constraint 1]
+      - [permanent constraint 2]
+      - [permanent constraint 3]
+
+      If something seems like the wrong tool for the job, flag it. But
+      use the defined stack unless the user explicitly says otherwise.
+      If any task conflicts with a permanent fact, flag it before
+      proceeding.
