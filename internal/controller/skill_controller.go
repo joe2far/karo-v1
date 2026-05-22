@@ -46,6 +46,18 @@ func (r *SkillReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	if skill.Spec.Prompt.Inline == "" && skill.Spec.Prompt.ConfigMapRef == nil {
 		problems = append(problems, "spec.prompt must set either inline or configMapRef")
 	}
+	switch skill.Spec.Kind {
+	case "",
+		karov1alpha1.SkillKindDefaults,
+		karov1alpha1.SkillKindStack,
+		karov1alpha1.SkillKindBehavior,
+		karov1alpha1.SkillKindMemory,
+		karov1alpha1.SkillKindKarpathy,
+		karov1alpha1.SkillKindCustom:
+		// Allowed (empty defaults to custom via kubebuilder default).
+	default:
+		problems = append(problems, fmt.Sprintf("spec.kind %q is not a recognised SkillKind", skill.Spec.Kind))
+	}
 	for i, c := range skill.Spec.EvalCases {
 		if c.ID == "" {
 			problems = append(problems, fmt.Sprintf("evalCases[%d]: id is required", i))

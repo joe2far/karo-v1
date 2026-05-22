@@ -137,6 +137,24 @@ spec:
                   - input
                   type: object
                 type: array
+              kind:
+                default: custom
+                description: |-
+                  Kind classifies the skill so the Dispatcher can compose multiple
+                  team-level skills in a deterministic order ahead of any
+                  capability-specific skill. The order is:
+                  defaults -> stack -> behavior -> memory -> karpathy -> custom.
+                  Modelled on the CLAUDE.md categories ("defaults", "behavior",
+                  "memory + stack") so a team can ship a bundle that reads like a
+                  project-level CLAUDE.md without invoking any new CRDs.
+                enum:
+                - defaults
+                - behavior
+                - memory
+                - stack
+                - karpathy
+                - custom
+                type: string
               prompt:
                 description: |-
                   Prompt is the skill content: a single block of text the agent uses

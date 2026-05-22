@@ -1,0 +1,30 @@
+apiVersion: karo.dev/v1alpha1
+kind: Skill
+metadata:
+  name: karpathy-4
+  namespace: karo-tutorial
+  labels:
+    karo.dev/skill-kind: karpathy
+spec:
+  displayName: "Karpathy's 4 Rules"
+  description: >-
+    The four rules distilled from Karpathy's CLAUDE.md. Ship this in every
+    team -- it is the smallest viable behavioural floor for a coding agent.
+  kind: karpathy
+  prompt:
+    inline: |
+      1. Ask, don't assume. If something is unclear, ask before writing a
+         single line. Never make silent assumptions about intent,
+         architecture, or requirements.
+
+      2. Simplest solution first. Always implement the simplest thing that
+         could work. Do not add abstractions or flexibility that weren't
+         explicitly requested.
+
+      3. Don't touch unrelated code. If a file or function is not directly
+         part of the current task, do not modify it, even if you think it
+         could be improved.
+
+      4. Flag uncertainty explicitly. If you are not confident about an
+         approach or technical detail, say so before proceeding. Confidence
+         without certainty causes more damage than admitting a gap.

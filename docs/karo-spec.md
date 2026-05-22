@@ -1036,6 +1036,17 @@ type AgentTeamSpec struct {
     // deployment time. Each entry is a *logical name* — the actual resource
     // is supplied by a TeamBinding in the same namespace. See §15 (TeamBinding).
     Requires        TeamRequires         `json:"requires,omitempty"`
+
+    // Skills lists namespace-scoped Skill CRs that apply to every member of
+    // this team. The Dispatcher resolves each ref at dispatch time, sorts
+    // the resolved Skills by `Skill.spec.kind`
+    // (defaults → stack → behavior → memory → karpathy → custom), and
+    // prepends the composed block ahead of the per-capability skill before
+    // writing the mailbox message. This is how a team ships a project-wide
+    // CLAUDE.md-style preamble (defaults, stack lock, behavioural rules,
+    // memory discipline) without duplicating it on every AgentSpec. See
+    // §15a (Skill) for the kind taxonomy and composition contract.
+    Skills          []corev1.LocalObjectReference `json:"skills,omitempty"`
 }
 
 type AgentTeamMember struct {
@@ -3197,6 +3208,11 @@ definition):**
 type SkillSpec struct {
     DisplayName   string             `json:"displayName,omitempty"`
     Description   string             `json:"description,omitempty"`
+    // Kind classifies the skill for composition ordering when multiple
+    // Skills attach to one AgentTeam. Enum:
+    // defaults | stack | behavior | memory | karpathy | custom.
+    // Empty defaults to custom (the tail of the composed bundle).
+    Kind          SkillKind          `json:"kind,omitempty"`
     // Prompt is the skill content: a single block of text the agent
     // uses when this skill is in scope. Either inline or via a
     // ConfigMap. v1beta1 will add OCI / Git content references here.
@@ -3211,12 +3227,47 @@ type SkillSpec struct {
 }
 ```
 
-**How it's referenced.** `AgentSpec.spec.capabilities[].skillRef` is a
-`LocalObjectReference`. At dispatch time, the Dispatcher resolves
-`skillRef -> Skill.spec.prompt` and injects the prompt into the task
-context, alongside (not replacing) the agent's system prompt.
-`skillRef` is mutually exclusive with the inline `skillPrompt` field on
-the same capability — the webhook rejects setting both.
+**How it's referenced.** Two attachment points:
+
+- `AgentSpec.spec.capabilities[].skillRef` — per-capability, per-agent.
+  At dispatch time, the Dispatcher resolves `skillRef -> Skill.spec.prompt`
+  and injects the prompt into the task context. Mutually exclusive with
+  the inline `skillPrompt` field on the same capability — the webhook
+  rejects setting both.
+- `AgentTeam.spec.skills[]` — team-wide preamble that applies to every
+  member. The Dispatcher resolves each ref, sorts the resolved Skills
+  by `Skill.spec.kind` in the fixed order
+  `defaults → stack → behavior → memory → karpathy → custom`, joins
+  the bodies with a blank-line `---` separator, and prepends the
+  composed block ahead of the per-capability skill before writing the
+  mailbox message. This is the CRD-level analogue of a project-wide
+  CLAUDE.md: defaults, stack lock, behavioural discipline, and
+  memory-store conventions live in one shareable bundle rather than
+  being copy-pasted into every agent's system prompt.
+
+  Missing or malformed team-skill refs emit a Warning event
+  (`TeamSkillNotFound` / `TeamSkillEmpty`) and are skipped — a typo in
+  one Skill ref never blocks the rest of dispatch. ConfigMap-backed
+  prompts on team-level Skills are not yet resolved on the dispatch hot
+  path (the resolver only reads `Skill.spec.prompt.inline`); a future
+  PR can lift this once the dispatcher has a ConfigMap cache.
+
+**Session memory convention (MEMORY.md / ERRORS.md).** The composition
+order intentionally places `memory`-kind skills late so they sit close
+to the per-capability skill — they instruct the agent to call the
+agent-runtime sidecar's `karo_store_memory` / `karo_query_memory` MCP
+tools with two well-known categories: `decisions` (the MEMORY.md
+analogue) and `errors` (the ERRORS.md analogue). A team that opts into
+this pattern declares `MemoryStore.spec.categories: [decisions, errors]`
+on its shared memory store; the session-end summary is the agent's
+final `karo_store_memory` call when the current task has no downstream
+dependents. The controller does not synthesise the summary itself —
+the agent's sidecar already holds the credentials and the controller
+has no view of the work product to summarise.
+
+See `examples/skills/` for the five-Skill bundle that translates the
+viral CLAUDE.md guide (defaults, stack, behavior, memory, karpathy-4)
+into ready-to-apply manifests.
 
 **Eval integration.** `Skill.spec.evalCases[]` mirrors `EvalSuite`'s
 `EvalCase` type so the existing eval runner can execute them without a
