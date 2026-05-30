@@ -8,8 +8,12 @@
 > expect rough edges, incomplete features, and APIs that will never stabilize
 > here.
 >
-> **A newer, more focused KARO v2 is being built to replace it.** Please use
+> **A newer, more focused KARO v2 is being built to replace it** at
+> **[github.com/joe2far/karo](https://github.com/joe2far/karo)**. Please use
 > that going forward. This repo will not receive further development.
+>
+> _(This repository is being renamed to `karo-v1`; KARO v2 takes over the
+> `joe2far/karo` location.)_
 
 ---
 
@@ -19,11 +23,11 @@
 
 KARO treated AI agents as first-class Kubernetes citizens. Instead of bolting agents onto existing infrastructure, KARO provided purpose-built Custom Resource Definitions (CRDs) that modeled the full lifecycle of agentic systems — from individual agent specs to multi-agent teams, task orchestration, memory, evaluation, and human-in-the-loop approval flows.
 
-KARO v1 validated the core ideas. The lessons learned here are feeding into a leaner, more focused **KARO v2**.
+KARO v1 validated the core ideas. The lessons learned here are feeding into a leaner, more focused **[KARO v2](https://github.com/joe2far/karo)**.
 
 ## Status
 
-**Archived — KARO v1 (`karo-v1`).** Not maintained, not production-ready, APIs frozen as-is. A successor (KARO v2) is in development.
+**Archived — KARO v1 (`karo-v1`).** Not maintained, not production-ready, APIs frozen as-is. A successor, [KARO v2](https://github.com/joe2far/karo), is in development.
 
 ## Architecture
 
